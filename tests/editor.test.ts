@@ -60,7 +60,7 @@ describe('Bünde eingeben', () => {
     it('löscht Noten und lässt eine Pause stehen', () => {
         const editor = newEditor();
         typeFrets(editor, 3);
-        editor.deleteNote();
+        editor.delete();
         expect(describeBar(editor.score)).toBe('8:r 8:r 4:r 2:r');
     });
 });
@@ -89,7 +89,7 @@ describe('Notenwerte', () => {
         const random = (max: number) => (seed = (seed * 48271) % 2147483647) % max;
         const editor = newEditor(4, 4, 3);
         const durations = [1, 2, 4, 8, 16, 32];
-        for (let step = 0; step < 600; step++) {
+        for (let step = 0; step < 1500; step++) {
             [
                 () => typeFrets(editor, random(25)),
                 () => typeFrets(editor, random(25)),
@@ -102,16 +102,24 @@ describe('Notenwerte', () => {
                 () => editor.moveBar(random(2) ? 1 : -1),
                 () => editor.moveString(random(2) ? 1 : -1),
                 () => editor.enterRest(),
-                () => editor.deleteNote(),
+                () => editor.delete(),
+                () => editor.deleteBack(),
+                () => editor.moveLeft(true),
+                () => editor.setSubdivision({ duration: durations[1 + random(4)]!, triplet: random(2) === 0 }),
+                () => editor.toggleShuffle(random(2) ? 8 : 16),
                 () => editor.undo(),
                 () => editor.redo(),
                 () => editor.toggleEffect((['hammer', 'slide', 'bend', 'vibrato', 'palmMute', 'dead'] as const)[random(6)]!),
                 () => random(4) === 0 && editor.insertBar(),
                 () => random(4) === 0 && editor.deleteBar()
-            ][random(17)]!();
+            ][random(21)]!();
             const broken = editor.score.masterBars.findIndex((_, bar) => !fillsBar(editor.score, bar));
             expect(broken, `Schritt ${step}: ${broken >= 0 ? describeBar(editor.score, broken) : ''}`).toBe(-1);
             expect(editor.currentBeat).not.toBeNull();
+            // Offene Zeit gibt es nur am Taktende, ganz leere Takte zeigen ihre Pause.
+            for (const { voices } of editor.staff.bars) {
+                expect(voices[0]!.beats.map(beat => (beat.isEmpty ? 'o' : 'x')).join('')).toMatch(/^x+o*$/);
+            }
         }
     }, 30_000);
 });

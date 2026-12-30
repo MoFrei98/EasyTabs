@@ -22,24 +22,61 @@ export const EFFECTS: readonly EffectInfo[] = [
     { effect: 'staccato', label: 'stacc.', description: 'Staccato' }
 ];
 
-export const HELP: readonly (readonly [keys: string, description: string])[] = [
-    ['0 – 9', 'Bund eingeben, zwei Ziffern schnell hintereinander für 10 bis 24'],
-    ['Enter', 'Eingabe abschließen und zur nächsten Note, auch in Triolen (1 Enter 2 Enter 3)'],
-    ['Pfeiltasten', 'Schlag und Saite wechseln, am Ende entsteht ein neuer Takt'],
-    ['Strg + ← / →', 'Einen Takt zurück / vor'],
-    ['Umschalt + ← / →', 'Noten markieren, mit Strg ganze Takte. Mit der Maus: über die Noten ziehen'],
-    ['Strg + A / Esc', 'Ganze Spur markieren / Markierung aufheben'],
-    ['T', 'Markierte Noten zu Triolen machen. Ohne Markierung: Triole am Cursor. Nochmal T: auflösen'],
-    ['Umschalt + T', 'Fortlaufend Triolen schreiben ein/aus'],
-    ['+ / −', 'Notenwert länger / kürzer'],
-    ['. (Punkt)', 'Punktierung ein/aus'],
-    ['R', 'Pause setzen und weitergehen'],
-    ['Entf', 'Note löschen'],
-    ...EFFECTS.flatMap(({ key, description }) => (key ? [[key.toUpperCase(), description] as const] : [])),
-    ['Leertaste', 'Wiedergabe ab dem Cursor starten / pausieren'],
-    ['Strg + I', 'Takt vor dem Cursor einfügen'],
-    ['Strg + Entf', 'Takt löschen'],
-    ['Strg + Z / Y', 'Rückgängig / Wiederholen']
+type HelpEntry = readonly [keys: string, description: string];
+
+/** Die Tastenkürzel, geordnet nach dem, was man vorhat. */
+export const HELP: readonly (readonly [title: string, entries: readonly HelpEntry[]])[] = [
+    [
+        'Schreiben',
+        [
+            ['0 – 9', 'Bund eingeben, zwei Ziffern schnell hintereinander für 10 bis 24'],
+            ['Enter', 'Eingabe abschließen und zur nächsten Note'],
+            ['+ / −', 'Notenwert länger / kürzer'],
+            ['. (Punkt)', 'Punktierung ein/aus'],
+            ['R', 'Pause setzen und weitergehen'],
+            ['Strg + Z / Y', 'Rückgängig / Wiederholen']
+        ]
+    ],
+    [
+        'Löschen',
+        [
+            ['Entf', 'Note löschen, es bleibt eine Pause. Nochmal Entf: Die Pause verschwindet, der Rest rückt auf'],
+            ['Rücktaste', 'Letzte Eingabe vor dem Cursor zurücknehmen'],
+            ['Strg + Entf', 'Ganzen Takt löschen']
+        ]
+    ],
+    [
+        'Bewegen und markieren',
+        [
+            ['Pfeiltasten', 'Schlag und Saite wechseln, am Ende entsteht ein neuer Takt'],
+            ['Strg + ← / →', 'Einen Takt zurück / vor'],
+            ['Pos1 / Ende', 'Zum Anfang / zum letzten Takt'],
+            ['Umschalt + ← / →', 'Noten markieren, mit Strg ganze Takte. Mit der Maus: über die Noten ziehen'],
+            ['Strg + A / Esc', 'Ganze Spur markieren / Markierung aufheben']
+        ]
+    ],
+    [
+        'Takt und Unterteilung',
+        [
+            ['Strg + I', 'Takt vor dem Cursor einfügen'],
+            ['Takt → Unterteilung', 'Straight oder triolisch, für markierte Noten oder ab dem Cursor'],
+            ['T', 'Nur markierte Noten zu Triolen machen, ohne Markierung eine Triole am Cursor. Nochmal T: auflösen'],
+            ['Umschalt + T', 'Zwischen straight und triolisch wechseln, nur für neue Noten']
+        ]
+    ],
+    [
+        'Spieltechnik',
+        EFFECTS.flatMap(({ key, description }) => (key ? [[key.toUpperCase(), description] as const] : []))
+    ],
+    [
+        'Anhören und ansehen',
+        [
+            ['Leertaste', 'Ab dem Cursor abspielen / anhalten'],
+            ['F2 / F3 / F4', 'Werkzeuge / Spuren / Songinfo ein- und ausblenden'],
+            ['F6', 'Zwei Seiten nebeneinander ein/aus'],
+            ['Strg + L', 'Notenzeile ein/aus']
+        ]
+    ]
 ];
 
 /** Führt eine Taste im Editor aus. Gibt `false` zurück, wenn sie dort keine Bedeutung hat. */
@@ -114,8 +151,16 @@ export function handleEditorKey(editor: TabEditor, event: KeyboardEvent): boolea
             editor.toggleDot();
             return true;
         case 'Delete':
+            editor.delete();
+            return true;
         case 'Backspace':
-            editor.deleteNote();
+            editor.deleteBack();
+            return true;
+        case 'Home':
+            editor.moveTo({ bar: 0, beat: 0 });
+            return true;
+        case 'End':
+            editor.moveTo({ bar: Number.MAX_SAFE_INTEGER, beat: 0 });
             return true;
         default:
             return false;

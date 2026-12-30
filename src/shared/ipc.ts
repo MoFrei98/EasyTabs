@@ -15,6 +15,13 @@ export interface SavedFile {
 
 export type DiscardChoice = 'save' | 'discard' | 'cancel';
 
+/** Unterteilungen mit ihrem Notenwert: gerade, als Triolen oder gerade notiert und triolisch gespielt. */
+export const SUBDIVISIONS = { straight: [4, 8, 16, 32], triplets: [4, 8, 16], shuffle: [8, 16] } as const;
+
+export type SubdivisionCommand = {
+    [Kind in keyof typeof SUBDIVISIONS]: `${Kind}-${(typeof SUBDIVISIONS)[Kind][number]}`;
+}[keyof typeof SUBDIVISIONS];
+
 export type MenuCommand =
     | 'new'
     | 'open'
@@ -28,13 +35,14 @@ export type MenuCommand =
     | 'delete-bar'
     | 'repeat-start'
     | 'repeat-end'
+    | SubdivisionCommand
     | 'triplet'
-    | 'triplet-lock'
+    | 'rest'
+    | 'delete'
     | 'play-pause'
     | 'go-start'
-    | 'previous-bar'
-    | 'next-bar'
     | 'go-end'
+    | 'toggle-pages'
     | 'toggle-notation'
     | 'toggle-palette'
     | 'toggle-inspector'

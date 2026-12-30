@@ -1,8 +1,9 @@
 /*
- * Der Konzertsaal. Jede Farbe steht für ein Material und hat eine feste Aufgabe:
- * Mahagoni (Leisten), Bühnenholz (Werkzeuge, Spuren), Messing (Knöpfe, was aktiv ist), Samt (Kulisse),
- * Pergament (Programmheft, Dialoge), Notenpapier und Tinte (Blatt), Siegelrot (Cursor, Stumm).
- * Farben, Schriften und Zierformen stammen aus EasyBooks („Alte Bücherei“).
+ * Der Platz am Notenständer. Jede Farbe steht für ein Material und hat eine feste Aufgabe:
+ * Mahagoni (Leisten, Notenständer), Holz (Werkzeuge, Spuren), Messing (Knöpfe, was aktiv ist),
+ * weißes Papier (Noten), Klemmbrett mit Formular (Songinfo, Dialoge): Vorgedrucktes in Schreibmaschine,
+ * Eingetragenes in blauer Handschrift. Siegelrot (Cursor, Stumm).
+ * Farben, Schriften, Zierformen und das Klemmbrett stammen aus EasyBooks („Alte Bücherei“).
  */
 
 @font-face {
@@ -27,6 +28,24 @@
     src: url('./assets/fonts/alegreya.ttf');
 }
 
+@font-face {
+    font-family: 'Typewriter';
+    src: url('./assets/fonts/cutive_mono.woff2');
+    /* Ohne Pfeile, die sind in dieser Schrift kaum zu erkennen. */
+    unicode-range: U+0-2FF, U+2000-206F, U+20AC, U+2212;
+}
+
+@font-face {
+    font-family: 'Handwriting';
+    src: url('./assets/fonts/dancing_script.woff2');
+}
+
+@font-face {
+    font-family: 'Handwriting';
+    src: url('./assets/fonts/dancing_script_ext.woff2');
+    unicode-range: U+100-24F, U+1E00-1EFF;
+}
+
 /* Notenschrift für die Symbole der Werkzeuge, dieselbe Datei wie im Notenbild. */
 @font-face {
     font-family: 'EasyTabs Music';
@@ -45,11 +64,11 @@
     --brass-light: #ebcd86;
     --brass-dark: #6e5020;
     --on-brass: #2e1e08;
-    --parchment: #f0e4c8;
-    --saddle: #8b5a2b;
-    --paper: #f7eed8;
-    --ink: #2b1d12;
-    --ink-soft: #5b4632;
+    --sheet: #fdfdfc;
+    --form: #f4eddc;
+    --type: #27231f;
+    --pen: #1c2b5e;
+    --rule: rgb(52 84 150 / 38%);
     --seal: #8e2a1e;
     --on-wood: #f0e4c8;
     --on-wood-soft: #cdb98f;
@@ -193,15 +212,20 @@ input[type='checkbox'] {
     background: var(--brass);
 }
 
-:is(#inspector, dialog)::-webkit-scrollbar-track {
-    background: #e4d2a9;
+.form::-webkit-scrollbar {
+    width: 10px;
 }
 
-:is(#inspector, dialog)::-webkit-scrollbar-thumb {
-    border-color: #e4d2a9;
+.form::-webkit-scrollbar-track {
+    background: transparent;
 }
 
-/* --- Kopfzeile: Mahagoni mit Messingleiste und Lyra -------------------------------------------- */
+.form::-webkit-scrollbar-thumb {
+    border-color: var(--form);
+    background: #b9a579;
+}
+
+/* --- Kopfzeile: Mahagoni mit Messingleiste ----------------------------------------------------- */
 
 .topbar {
     position: relative;
@@ -216,18 +240,6 @@ input[type='checkbox'] {
         var(--grain),
         linear-gradient(var(--mahogany), var(--mahogany-light));
     box-shadow: 0 2px 8px rgb(0 0 0 / 55%);
-}
-
-.topbar::after {
-    content: '';
-    position: absolute;
-    left: 50%;
-    bottom: -20px;
-    width: 30px;
-    height: 30px;
-    margin-left: -15px;
-    background: url('./assets/scene/medallion.svg') center / contain;
-    pointer-events: none;
 }
 
 .group {
@@ -294,7 +306,7 @@ input[type='checkbox'] {
     display: none;
 }
 
-/* Programmtafel: schwarzer Lack im Messingrahmen, der linke Streifen trägt die Farbe der Spur. */
+/* Anzeige: schwarzer Lack im Messingrahmen, der linke Streifen trägt die Farbe der Spur. */
 .display {
     width: 304px;
     margin-left: 12px;
@@ -336,7 +348,7 @@ input[type='checkbox'] {
     padding: 0 2px 0 6px;
 }
 
-/* --- Werkzeuge: Bühnenholz ---------------------------------------------------------------------- */
+/* --- Werkzeuge: Holz ------------------------------------------------------------------------------ */
 
 .workspace {
     flex: 1;
@@ -406,7 +418,6 @@ input[type='checkbox'] {
     padding-top: 20px;
 }
 
-#palette .triplets,
 #palette .wide {
     grid-template-columns: 1fr 1fr;
 }
@@ -415,33 +426,86 @@ input[type='checkbox'] {
     grid-template-columns: repeat(3, 1fr);
 }
 
-/* Messingschild mit zwei Schrauben, wie an den Regalen in EasyBooks. */
-#palette #triplet,
-#palette #triplet:hover {
+#palette .wide-button {
     grid-column: 1 / -1;
-    height: 46px;
-    border-color: var(--brass-dark);
-    background:
-        radial-gradient(circle at 9px 50%, #6e5020 0 1.2px, #e9c779 1.6px 3px, #6e5020 3.4px 3.9px, transparent 4.3px),
-        radial-gradient(circle at calc(100% - 9px) 50%, #6e5020 0 1.2px, #e9c779 1.6px 3px, #6e5020 3.4px 3.9px, transparent 4.3px),
-        var(--brass-plate);
-    box-shadow:
-        inset 0 1px rgb(255 245 210 / 70%),
-        0 2px 5px rgb(0 0 0 / 50%);
-    color: var(--on-brass);
-    font-size: 17px;
-    font-weight: 600;
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    justify-content: center;
+    border-color: rgb(235 205 134 / 30%);
 }
 
-#palette #triplet:hover {
-    filter: brightness(1.1);
+#palette .wide-button .icon {
+    margin: 0;
 }
 
-#palette #triplet-lock {
+/* Unterpunkt von „Takt“: zugeklappt nur eine Zeile mit dem, was gerade gilt. */
+#subdivision {
     grid-column: 1 / -1;
     margin-top: 3px;
-    border-color: rgb(235 205 134 / 45%);
-    font: 15px/1 'Fell SC', serif;
+}
+
+#subdivision summary {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    padding: 3px 7px;
+    border: 1px solid rgb(235 205 134 / 30%);
+    border-radius: 5px;
+    color: var(--brass-light);
+    cursor: pointer;
+}
+
+#subdivision summary::after {
+    content: '▾';
+    order: 1;
+}
+
+#subdivision[open] summary::after {
+    content: '▴';
+}
+
+#subdivision summary:hover {
+    background: rgb(235 205 134 / 12%);
+}
+
+#subdivision-now {
+    order: 2;
+    width: 100%;
+    font-size: 14px;
+    line-height: 17px;
+    color: var(--on-wood-soft);
+}
+
+#subdivision [role='group'] {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 3px;
+    padding-top: 4px;
+}
+
+#subdivision [role='group']::before {
+    content: attr(aria-label);
+    grid-column: 1 / -1;
+    font-size: 14px;
+    line-height: 17px;
+    color: var(--on-wood-soft);
+}
+
+#palette #subdivision .music {
+    padding-top: 12px;
+}
+
+#triplets .music {
+    position: relative;
+}
+
+#triplets .music::after {
+    content: '3';
+    position: absolute;
+    top: 5px;
+    margin-left: 1px;
+    font: italic 600 13px/1 'Alegreya', serif;
 }
 
 .check {
@@ -450,186 +514,334 @@ input[type='checkbox'] {
     align-items: center;
 }
 
-/* --- Programmheft: Pergament mit Doppelrahmen und Messingecken ------------------------------------ */
+/* --- Klemmbrett: Hartfaser, Messingklammer und ein Formular --------------------------------------- */
 
-#inspector,
-dialog {
+.clipboard {
     color-scheme: light;
-    border: 1px solid var(--saddle);
-    outline: 1px solid rgb(139 90 43 / 50%);
-    outline-offset: -5px;
+    display: flex;
+    flex-direction: column;
+    padding: 10px 9px 9px;
+    border: 1px solid rgb(255 255 255 / 14%);
+    border-radius: 10px;
     background:
-        url('./assets/scene/corner-tl.svg') left top / 24px no-repeat,
-        url('./assets/scene/corner-tr.svg') right top / 24px no-repeat,
-        url('./assets/scene/corner-bl.svg') left bottom / 24px no-repeat,
-        url('./assets/scene/corner-br.svg') right bottom / 24px no-repeat,
         var(--grain),
-        radial-gradient(120% 60% at 50% 0, #f9f1dc, transparent),
-        var(--parchment);
-    color: var(--ink);
+        linear-gradient(#8a5e3b, #5f3f27);
+    box-shadow: 0 8px 22px rgb(0 0 0 / 60%);
+    color: var(--type);
 }
 
-#inspector {
-    position: relative;
-    width: 262px;
-    padding: 18px 20px;
-}
-
-.booklet {
-    font: 700 36px/38px 'Tangerine', cursive;
-    text-align: center;
-    color: var(--mahogany);
-}
-
-.booklet::after,
-dialog h2::after {
+.clipboard::before {
     content: '';
-    display: block;
-    height: 18px;
-    background: url('./assets/scene/divider.svg') center / contain no-repeat;
+    position: absolute;
+    left: 50%;
+    top: 4px;
+    z-index: 1;
+    width: 124px;
+    height: 36px;
+    margin-left: -60px;
+    background: url('./assets/scene/clip.svg');
+    pointer-events: none;
 }
 
-.tabs {
+.form {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden auto;
+    padding: 42px 18px 16px;
+    background: var(--form);
+    box-shadow: 0 1px 3px rgb(0 0 0 / 55%);
+    font: 13px/1.4 'Typewriter', 'Segoe UI', monospace;
+}
+
+.form h2 {
+    margin: 0 0 12px;
+    padding-bottom: 5px;
+    border-bottom: 3px double var(--type);
+    font: 700 18px/24px 'Typewriter', monospace;
+    letter-spacing: 0.08em;
+    text-align: center;
+    text-transform: uppercase;
+}
+
+.form h3 {
+    margin: 18px 0 8px;
+    padding-bottom: 2px;
+    border-bottom: 1px solid var(--type);
+    font: 700 13px/18px 'Typewriter', monospace;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+/* Vorgedruckt steht, was hier hingehört, darunter eine Linie zum Ausfüllen. */
+.form label {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    margin-top: 8px;
-    border: 1px solid var(--saddle);
-    border-radius: 6px;
-    overflow: hidden;
+    margin-bottom: 9px;
 }
 
-.tabs button,
-.tabs button:hover:not(:disabled) {
+.form label > span {
+    font-size: 11px;
+    line-height: 14px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.form :is(input:not([type='color']), select, textarea) {
+    height: 28px;
+    padding: 0 3px;
     border: 0;
+    border-bottom: 1px solid var(--rule);
     border-radius: 0;
-    font: 16px/1 'Fell SC', serif;
-    color: var(--mahogany);
+    background: none;
+    font: 20px/27px 'Handwriting', cursive;
+    color: var(--pen);
 }
 
-.tabs button:first-child {
-    border-right: 1px solid var(--saddle);
+.form textarea {
+    height: auto;
+    background: repeating-linear-gradient(transparent 0 26px, var(--rule) 26px 27px) local;
 }
 
-#inspector h2 {
-    margin: 14px 0 5px;
-    font: 18px/22px 'Fell', serif;
-    color: var(--saddle);
+.form :is(input, select, textarea):focus-visible {
+    outline: none;
+    border-bottom-color: var(--pen);
+    background-color: rgb(28 43 94 / 7%);
 }
 
-#inspector label {
-    display: grid;
-    gap: 1px;
-    margin-bottom: 8px;
-    color: var(--ink-soft);
+.form :disabled {
+    opacity: 0.55;
 }
 
-#inspector :is(input:not([type='color']), select, textarea),
-dialog :is(input, select) {
-    border-color: rgb(139 90 43 / 55%);
-    background: rgb(255 251 240 / 75%);
-    color: var(--ink);
+.form ::placeholder {
+    color: rgb(28 43 94 / 45%);
 }
 
-#inspector option,
-dialog option {
-    background: #fbf5e6;
-    color: var(--ink);
+.form option {
+    background: var(--form);
+    font: 15px 'Alegreya', serif;
+    color: var(--type);
 }
 
-#inspector :focus-visible,
-dialog :focus-visible {
-    outline-color: var(--seal);
-}
-
-#inspector input[type='color'] {
-    width: 64px;
+.form input[type='color'] {
+    width: 74px;
     height: 27px;
     padding: 0;
     border: 0;
     background: none;
 }
 
-summary {
-    margin-bottom: 8px;
-    font: 16px/20px 'Fell SC', serif;
-    color: var(--saddle);
+.form summary {
+    margin: 4px 0 8px;
+    font-size: 12px;
     cursor: pointer;
+}
+
+.form button:focus-visible,
+.form summary:focus-visible {
+    outline-color: var(--pen);
+}
+
+#inspector {
+    position: relative;
+    width: 274px;
+    margin: 10px 10px 12px 0;
+    overflow: visible;
+}
+
+/* Wie auf einem Formular: Was zutrifft, ist mit der Feder eingekreist. */
+.tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    margin-bottom: 10px;
+}
+
+.tabs button,
+.tabs button:hover:not(:disabled) {
+    justify-self: center;
+    width: 84px;
+    border: 2px solid transparent;
+    background: none;
+    box-shadow: none;
+    font: 14px/1 'Typewriter', monospace;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--type);
+}
+
+.tabs button[aria-pressed='true'],
+.tabs button[aria-pressed='true']:hover:not(:disabled) {
+    border-color: var(--pen);
+    border-radius: 50% 46% 53% 47% / 62% 52% 58% 48%;
+    rotate: -2deg;
 }
 
 .strings {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 0 12px;
+    gap: 0 14px;
 }
 
-#inspector .strings label {
+.form .strings label {
     grid-template-columns: 14px 1fr;
-    align-items: center;
+    align-items: end;
 }
 
-/* --- Bühne: Samtvorhang, Schabracke und Rampenlicht ------------------------------------------------ */
+.form .strings label > span {
+    padding-bottom: 5px;
+}
 
-#viewport {
+/* --- Notenständer: Pult aus Mahagoni, unten die Leiste mit zwei Notenhaltern ------------------------ */
+
+.workspace {
+    background:
+        radial-gradient(60% 80% at 45% 20%, rgb(255 214 150 / 16%), transparent),
+        linear-gradient(#2f2521, #1a1310);
+}
+
+.stand {
+    position: relative;
     flex: 1;
     min-width: 0;
-    overflow: auto;
-    padding: 58px 44px 44px;
+    display: flex;
+    flex-direction: column;
+}
+
+.desk {
+    position: absolute;
+    inset: 62px 14px 0;
+    border: 9px solid #5d321c;
+    border-color: #7d4a2b #532b17 #532b17 #6b3c22;
+    border-bottom: 0;
+    border-radius: 14px 14px 0 0;
     background:
-        url('./assets/scene/valance.svg') top center / 180px 62px repeat-x,
-        url('./assets/scene/footlight.svg') bottom center / 128px 120px repeat-x,
-        radial-gradient(70% 90% at 50% 0, rgb(255 214 140 / 30%), transparent),
-        linear-gradient(rgb(0 0 0 / 45%), transparent 22%, transparent 70%, rgb(0 0 0 / 50%)),
-        url('./assets/scene/curtain.svg') center / 132px 10px;
+        linear-gradient(rgb(0 0 0 / 5%), rgb(0 0 0 / 40%)),
+        var(--planks),
+        #57301c;
+    box-shadow:
+        inset 0 0 0 1px #24100a,
+        inset 0 6px 22px rgb(0 0 0 / 55%),
+        0 0 0 1px #24100a,
+        0 10px 40px rgb(0 0 0 / 60%);
+}
+
+.desk::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: -64px;
+    width: 390px;
+    height: 58px;
+    margin-left: -195px;
+    background: url('./assets/scene/crest.svg') center / 100% 100%;
+}
+
+#viewport {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: auto scroll;
+    padding: 78px 40px 34px;
     outline: none;
 }
 
+#viewport::-webkit-scrollbar-track,
+#viewport::-webkit-scrollbar-corner {
+    background: rgb(0 0 0 / 30%);
+}
+
+.ledge {
+    position: relative;
+    z-index: 1;
+    height: 20px;
+    margin: 0 4px;
+    border-radius: 3px 3px 6px 6px;
+    background:
+        linear-gradient(rgb(255 214 160 / 45%), transparent 2px, transparent 60%, rgb(0 0 0 / 45%)),
+        var(--planks),
+        linear-gradient(#7d4a2b, #4a2614);
+    box-shadow: 0 -4px 10px rgb(0 0 0 / 45%);
+    pointer-events: none;
+}
+
+.ledge::before,
+.ledge::after {
+    content: '';
+    position: absolute;
+    left: 25%;
+    bottom: 0;
+    width: 26px;
+    height: 56px;
+    margin-left: -13px;
+    background: url('./assets/scene/holder.svg');
+    filter: drop-shadow(1px 2px 2px rgb(0 0 0 / 45%));
+}
+
+.ledge::after {
+    left: 75%;
+}
+
 @media (width < 1250px) {
+    .desk {
+        inset-inline: 2px;
+    }
+
     #viewport {
-        padding-inline: 14px;
+        padding-inline: 18px;
     }
 }
 
+/* Breite und Höhe setzt die Ansicht passend zu den Seiten. */
 #sheet {
     position: relative;
-    max-width: 1000px;
-    min-height: 100%;
     margin: 0 auto;
-    padding: 14px;
-    /* Darunter schauen die Kanten der nächsten Blätter hervor. */
-    box-shadow:
-        2px 2px 0 #e2d0a4,
-        3px 3px 0 #a88a55,
-        5px 5px 0 #e2d0a4,
-        6px 6px 0 #a88a55,
-        0 6px 26px rgb(0 0 0 / 70%);
-    background:
-        linear-gradient(90deg, rgb(160 116 56 / 26%), transparent 5%, transparent 95%, rgb(160 116 56 / 26%)),
-        var(--grain),
-        var(--paper);
-    color: var(--ink);
+    color: #18181b;
     cursor: text;
     user-select: none;
 }
 
-/* Beide liegen genau über #score, daher derselbe Versatz wie der Innenabstand des Blatts. */
+.page {
+    position: absolute;
+    background: linear-gradient(100deg, #f6f6f4, var(--sheet) 12%, var(--sheet) 88%, #f8f8f6);
+    box-shadow:
+        0 0 0 1px rgb(0 0 0 / 12%),
+        1px 2px 4px rgb(0 0 0 / 40%),
+        0 10px 26px rgb(0 0 0 / 45%);
+}
+
+.page::after {
+    content: attr(data-number);
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 12px;
+    font: 16px/20px 'Fell', serif;
+    text-align: center;
+    color: #6b6b72;
+}
+
+/* alphaTab schneidet sonst alles ab, was neben der ersten Seite liegt. */
+#score .at-surface {
+    overflow: visible !important;
+}
+
+/* Beide liegen genau über #score. */
 #selection,
 #cursor {
     position: absolute;
-    left: 14px;
-    top: 14px;
+    left: 0;
+    top: 0;
     pointer-events: none;
 }
 
 #selection div {
     position: absolute;
-    border: 1px solid rgb(139 90 43 / 55%);
+    border: 1px solid rgb(184 145 63 / 75%);
     border-radius: 3px;
-    background: rgb(214 164 58 / 30%);
+    background: rgb(222 172 58 / 26%);
 }
 
 #cursor {
     border-radius: 3px;
-    background: rgb(142 42 30 / 10%);
+    background: rgb(142 42 30 / 9%);
 }
 
 #cursor-string {
@@ -657,7 +869,7 @@ summary {
     fill: #a8321f;
 }
 
-/* --- Spuren: die Bühnenkante --------------------------------------------------------------------- */
+/* --- Spuren: das Mischpult ------------------------------------------------------------------------- */
 
 #tracks {
     flex: none;
@@ -781,48 +993,36 @@ summary {
     color: var(--on-wood-soft);
 }
 
-/* --- Dialoge ------------------------------------------------------------------------------------- */
+/* --- Dialoge: noch ein Klemmbrett ---------------------------------------------------------------- */
+
+dialog:not([open]) {
+    display: none;
+}
 
 dialog {
-    width: min(460px, 90vw);
+    width: min(440px, 90vw);
     max-height: 92vh;
-    padding: 24px 30px;
-    box-shadow: 0 12px 50px rgb(0 0 0 / 70%);
+    overflow: visible;
+    outline: none;
 }
 
 #help-dialog {
-    width: min(680px, 90vw);
+    width: min(800px, 94vw);
 }
 
 dialog::backdrop {
-    background: rgb(16 6 4 / 65%);
+    background: rgb(12 8 6 / 65%);
 }
 
-dialog h2 {
-    margin: 0 0 14px;
-    font: 700 42px/44px 'Tangerine', cursive;
-    text-align: center;
-    color: var(--mahogany);
-}
-
-dialog label {
-    display: grid;
-    gap: 2px;
-    margin-bottom: 12px;
-}
-
-dialog button:not(.primary),
-dialog button:not(.primary):hover {
-    border-color: var(--saddle);
-    background: rgb(255 250 235 / 50%);
-    color: var(--mahogany);
+dialog .form {
+    padding-inline: 28px;
 }
 
 .actions {
     display: flex;
     justify-content: flex-end;
     gap: 8px;
-    margin-top: 16px;
+    margin-top: 18px;
 }
 
 .actions button {
@@ -831,16 +1031,22 @@ dialog button:not(.primary):hover {
     font: 17px/1 'Fell SC', serif;
 }
 
+.actions button:not(.primary),
+.actions button:not(.primary):hover {
+    border-color: #8b5a2b;
+    background: rgb(255 250 235 / 60%);
+    color: var(--mahogany);
+}
+
 dl {
     display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: 4px 18px;
+    grid-template-columns: 190px 1fr;
+    gap: 5px 18px;
     margin: 0;
 }
 
 dt {
     font-weight: 700;
-    color: var(--saddle);
 }
 
 dd {

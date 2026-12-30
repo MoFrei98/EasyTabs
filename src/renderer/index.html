@@ -15,7 +15,7 @@
                 <span class="brand" aria-hidden="true">Easy Tabs</span>
                 <button data-icon="palette" data-command="toggle-palette" title="Werkzeuge ein/aus (F2)"></button>
                 <button data-icon="tracks" data-command="toggle-tracks" title="Spuren ein/aus (F3)"></button>
-                <button data-icon="inspector" data-command="toggle-inspector" title="Song und Spur ein/aus (F4)"></button>
+                <button data-icon="inspector" data-command="toggle-inspector" title="Songinfo ein/aus (F4)"></button>
                 <span class="gap"></span>
                 <button data-icon="new" data-command="new" title="Neuer Tab (Strg+N)"></button>
                 <button data-icon="open" data-command="open" title="Datei öffnen (Strg+O)"></button>
@@ -26,13 +26,9 @@
             </div>
 
             <div class="transport">
-                <button data-icon="start" data-command="go-start" title="Zum Anfang"></button>
-                <button data-icon="back" data-command="previous-bar" title="Ein Takt zurück (Strg+←)"></button>
                 <button id="play" data-command="play-pause" title="Start / Pause (Leertaste)" aria-label="Start / Pause" aria-pressed="false" disabled>
                     <svg viewBox="0 0 16 16" aria-hidden="true"><path class="play" d="M5 3v10l8-5z" /><path class="pause" d="M4 3h3v10H4zM9 3h3v10H9z" /></svg>
                 </button>
-                <button data-icon="forward" data-command="next-bar" title="Ein Takt vor (Strg+→)"></button>
-                <button data-icon="end" data-command="go-end" title="Zum letzten Takt"></button>
                 <div class="display">
                     <div id="display-track"></div>
                     <div class="display-line">
@@ -50,46 +46,56 @@
                     <option value="0.75">75 %</option>
                     <option value="1" selected>100 %</option>
                 </select>
+                <button id="two-pages" data-icon="pages" data-command="toggle-pages" title="Zwei Seiten nebeneinander (F6)" aria-pressed="false"></button>
                 <button data-icon="help" data-command="help" title="Tastenkürzel (F1)"></button>
             </div>
         </header>
 
         <div class="workspace">
             <aside id="palette" aria-label="Werkzeuge">
-                <section class="triplets" aria-label="Triolen">
-                    <button id="triplet" data-command="triplet"></button>
-                    <button id="triplet-lock" data-command="triplet-lock" title="Fortlaufend Triolen: Jede neue Eingabe wird Teil einer Triole (Umschalt+T)">Dauer-Triolen</button>
-                </section>
                 <section id="durations" aria-label="Notenwert"></section>
-                <section id="dynamics" aria-label="Lautstärke"></section>
-                <section id="effects" aria-label="Spieltechnik"></section>
                 <section class="wide" aria-label="Takt">
                     <button id="repeat-start" data-command="repeat-start" class="music" title="Wiederholung ab hier">&#xE040;</button>
                     <button id="repeat-end" data-command="repeat-end" class="music" title="Wiederholung bis hier">&#xE041;</button>
                     <button data-command="insert-bar" title="Takt vor dem Cursor einfügen (Strg+I)">+ Takt</button>
                     <button data-command="delete-bar" title="Takt löschen (Strg+Entf)">− Takt</button>
+                    <details id="subdivision">
+                        <summary title="Wie der Takt geteilt wird. Gilt für markierte Noten, sonst ab dem Cursor bis zum Taktende.">Unterteilung<span id="subdivision-now"></span></summary>
+                        <div id="straight" role="group" aria-label="Straight"></div>
+                        <div id="triplets" role="group" aria-label="Triolisch"></div>
+                        <div id="shuffle" role="group" aria-label="Shuffle"></div>
+                    </details>
                 </section>
+                <section id="dynamics" aria-label="Lautstärke"></section>
+                <section id="effects" aria-label="Spieltechnik"></section>
                 <section>
                     <label class="check"><input id="notation" type="checkbox" checked /> Notenzeile</label>
                 </section>
             </aside>
 
-            <main id="viewport" tabindex="0" aria-label="Tabulatur">
-                <div id="sheet">
-                    <div id="score"></div>
-                    <div id="selection" aria-hidden="true"></div>
-                    <div id="cursor" hidden><div id="cursor-string"></div></div>
-                </div>
-            </main>
+            <div class="stand">
+                <div class="desk" aria-hidden="true"></div>
+                <main id="viewport" tabindex="0" aria-label="Tabulatur">
+                    <div id="sheet">
+                        <div id="pages" aria-hidden="true"></div>
+                        <div id="score"></div>
+                        <div id="selection" aria-hidden="true"></div>
+                        <div id="cursor" hidden><div id="cursor-string"></div></div>
+                    </div>
+                </main>
+                <div class="ledge" aria-hidden="true"></div>
+            </div>
 
-            <aside id="inspector" aria-label="Angaben zu Song und Spur">
-                <div class="booklet">Programmheft</div>
-                <div class="tabs">
-                    <button id="tab-song">Song</button>
-                    <button id="tab-track">Spur</button>
+            <aside id="inspector" class="clipboard" aria-label="Songinfo">
+                <div class="form">
+                    <h2>Songinfo</h2>
+                    <div class="tabs">
+                        <button id="tab-song">Song</button>
+                        <button id="tab-track">Spur</button>
+                    </div>
+                    <div id="inspector-song"></div>
+                    <div id="inspector-track"></div>
                 </div>
-                <div id="inspector-song"></div>
-                <div id="inspector-track"></div>
             </aside>
         </div>
 
@@ -98,16 +104,16 @@
         <footer class="status">
             <span id="position"></span>
             <span id="message" role="status"></span>
-            <span class="hint">Über Noten ziehen = markieren · <b>T = Triole</b> · Ziffern = Bund · F1 = Hilfe</span>
+            <span class="hint">Über Noten ziehen = markieren · Ziffern = Bund · Entf = löschen · F1 = Hilfe</span>
         </footer>
 
-        <dialog id="new-dialog">
-            <form method="dialog">
+        <dialog id="new-dialog" class="clipboard">
+            <form method="dialog" class="form">
                 <h2>Neuer Tab</h2>
-                <label>Titel <input name="title" type="text" maxlength="200" placeholder="Unbenannt" /></label>
-                <label>Stimmung <select name="tuning"></select></label>
-                <label>Taktart <select name="time"></select></label>
-                <label>Tempo (Viertel pro Minute) <input name="tempo" type="number" min="20" max="400" value="120" required /></label>
+                <label><span>Titel</span> <input name="title" type="text" maxlength="200" placeholder="Unbenannt" /></label>
+                <label><span>Stimmung</span> <select name="tuning"></select></label>
+                <label><span>Taktart</span> <select name="time"></select></label>
+                <label><span>Tempo (Viertel pro Minute)</span> <input name="tempo" type="number" min="20" max="400" value="120" required /></label>
                 <div class="actions">
                     <button value="cancel" formnovalidate>Abbrechen</button>
                     <button value="create" class="primary">Anlegen</button>
@@ -115,10 +121,10 @@
             </form>
         </dialog>
 
-        <dialog id="help-dialog">
-            <form method="dialog">
+        <dialog id="help-dialog" class="clipboard">
+            <form method="dialog" class="form">
                 <h2>Tastenkürzel</h2>
-                <dl id="help-list"></dl>
+                <div id="help-list"></div>
                 <div class="actions"><button value="close" class="primary">Schließen</button></div>
             </form>
         </dialog>

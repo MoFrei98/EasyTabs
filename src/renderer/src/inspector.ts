@@ -83,7 +83,6 @@ export class Inspector {
             return labelled(label, input);
         });
         element('inspector-song').append(
-            create('h2', {}, 'Information'),
             ...rows.slice(0, ALWAYS_VISIBLE),
             create('details', { id: 'more' }, create('summary', {}, 'Mehr'), ...rows.slice(ALWAYS_VISIBLE))
         );
@@ -94,17 +93,16 @@ export class Inspector {
         this.stringed = create(
             'div',
             {},
-            create('h2', {}, 'Stimmung'),
+            create('h3', {}, 'Stimmung'),
             labelled('Vorlage', this.preset),
             this.strings,
             labelled('Kapodaster', this.capo)
         );
         element('inspector-track').append(
-            create('h2', {}, 'Information'),
             labelled('Name', this.name),
             labelled('Kurzname', this.shortName),
             labelled('Farbe', this.color),
-            create('h2', {}, 'Klang'),
+            create('h3', {}, 'Klang'),
             labelled('Instrument', this.sound),
             this.stringed
         );

@@ -1,13 +1,7 @@
-import { midi, Settings } from '@coderline/alphatab';
+import { Settings } from '@coderline/alphatab';
 import { describe, expect, it } from 'vitest';
-import type { TabEditor } from '../src/renderer/src/editor/editor';
 import { readScore, writeScore } from '../src/renderer/src/editor/files';
-import { describeBar, editorFromTex, fillsBar, newEditor, typeFrets } from './helpers';
-
-function select(editor: TabEditor, from: number, to: number, fromBar = 0, toBar = fromBar): void {
-    editor.moveTo({ bar: fromBar, beat: from });
-    editor.moveTo({ bar: toBar, beat: to }, true);
-}
+import { describeBar, editorFromTex, fillsBar, newEditor, select, sounding, typeFrets } from './helpers';
 
 /** Markiert Schläge im ersten Takt, drückt T und beschreibt das Ergebnis. */
 function mark(bar: string, from: number, to: number): string {
@@ -119,7 +113,7 @@ describe('Markierte Noten', () => {
         expect(editor.selectedNotes.every(note => note.isPalmMute)).toBe(true);
         editor.toggleEffect('palmMute');
         expect(editor.selectedNotes.some(note => note.isPalmMute)).toBe(false);
-        editor.deleteNote();
+        editor.delete();
         expect(describeBar(editor.score)).toBe('16:r 16:r 16:r 16:r 8:5 8:6 8:7 8:8 4:r');
         expect(fillsBar(editor.score, 0)).toBe(true);
     });
@@ -149,28 +143,16 @@ describe('Markierte Noten', () => {
 });
 
 describe('Triolen in der Wiedergabe', () => {
-    /** Startzeit und Länge aller Töne in Ticks, 960 pro Viertel. */
-    function sounding(editor: TabEditor): [start: number, length: number][] {
-        const file = new midi.MidiFile();
-        const handler = new midi.AlphaSynthMidiFileHandler(file);
-        new midi.MidiFileGenerator(editor.score, new Settings(), handler).generate();
-        const events = file.events.filter(event => event instanceof midi.NoteEvent);
-        const ends = events.filter(event => event.type === midi.MidiEventType.NoteOff);
-        return events
-            .filter(event => event.type === midi.MidiEventType.NoteOn && event.channel === 0)
-            .map(on => [on.tick, ends.find(off => off.noteKey === on.noteKey && off.tick > on.tick)!.tick - on.tick]);
-    }
-
     it('klingen drei Noten in der Zeit von zweien', () => {
         const editor = editorFromTex(EIGHTHS);
-        const straight = sounding(editor).map(([start]) => start);
+        const straight = sounding(editor.score).map(([start]) => start);
         expect(straight.slice(0, 4)).toEqual([0, 480, 960, 1440]);
 
         select(editor, 0, 5);
         editor.toggleTriplet();
-        const starts = sounding(editor).map(([start]) => start);
+        const starts = sounding(editor.score).map(([start]) => start);
         expect(starts).toEqual([0, 320, 640, 960, 1280, 1600, 1920, 2400]);
-        expect(sounding(editor).slice(0, 6).every(([, length]) => length > 250 && length <= 320)).toBe(true);
+        expect(sounding(editor.score).slice(0, 6).every(([, length]) => length > 250 && length <= 320)).toBe(true);
     });
 
     it('klingen nach Speichern und Öffnen gleich', () => {

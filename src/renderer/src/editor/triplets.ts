@@ -1,9 +1,11 @@
 import { model } from '@coderline/alphatab';
 import {
     applyRhythm,
+    createGap,
     createRest,
     DONE,
     findRegion,
+    leavesOpen,
     refuse,
     replaceBeats,
     type Result,
@@ -56,12 +58,20 @@ function absorb(voice: model.Voice, from: number, freed: number): boolean {
         if (start === end && left < 0) {
             return false;
         }
+        const isOpen = end === beats.length && (start === end || beats[end - 1]!.isEmpty);
+        if (isOpen && start < end) {
+            // Gesetzte Pausen bleiben stehen, solange die offene Zeit dahinter reicht.
+            const firstOpen = beats.findLastIndex(beat => !beat.isEmpty) + 1;
+            if (totalTicks(beats.slice(firstOpen)) + left >= -0.01) {
+                start = Math.max(start, firstOpen);
+            }
+        }
         const available = totalTicks(beats.slice(start, end)) + left;
         const rests = fillWithRests(startTicks(beats, start), Math.max(0, available));
         if (!rests) {
             return false;
         }
-        replaceBeats(voice, start, end - start, rests.map(rest => createRest(rest)));
+        replaceBeats(voice, start, end - start, createGap(rests, isOpen));
         left = Math.min(0, available);
         index = start + rests.length;
     }
@@ -213,6 +223,39 @@ export function setRhythms(
     return absorbAll(voice, freed) ? DONE : refuse(NO_ROOM);
 }
 
+/**
+ * Bringt die Schläge auf eine gemeinsame Unterteilung, straight oder triolisch, alle mit demselben Notenwert.
+ * Pausen am Rand bleiben außen vor, angefangene Triolen werden mit Pausen vollständig.
+ */
+export function subdivide(
+    voice: model.Voice,
+    selected: readonly model.Beat[],
+    duration: model.Duration,
+    triplet: boolean
+): Result {
+    const { beats } = voice;
+    const spans = tupletSpans(beats);
+    const notes = selected.filter(beat => !beat.isRest).map(beat => beats.indexOf(beat));
+    if (notes.length === 0) {
+        return refuse('Hier stehen keine Noten.');
+    }
+    const start = spans[notes[0]!]?.start ?? notes[0]!;
+    const end = spans[notes.at(-1)!]?.end ?? notes.at(-1)! + 1;
+    const region = beats.slice(start, end);
+    const kept = region.slice(0, region.findLastIndex(beat => !beat.isRest) + 1);
+
+    const before = totalTicks(region);
+    const rhythm: Rhythm = { duration, dots: 0 };
+    const timed = kept.filter(beat => !isGrace(beat));
+    timed.forEach(beat => applyRhythm(beat, rhythm, triplet ? TRIPLET : NO_TUPLET));
+    const missing = triplet ? (3 - (timed.length % 3)) % 3 : 0;
+    const changed = [...kept, ...Array.from({ length: missing }, () => createRest(rhythm, TRIPLET))];
+    replaceBeats(voice, start, region.length, changed);
+    return absorb(voice, start + changed.length, before - totalTicks(changed))
+        ? DONE
+        : refuse('Mit dieser Unterteilung passen die Noten nicht in den Takt. Wähle einen kürzeren Notenwert.');
+}
+
 // --- Einzelne Triole am Cursor -----------------------------------------------------------------
 
 /**
@@ -258,6 +301,7 @@ export function createTriplet(voice: model.Voice, index: number, duration: model
         return refuse('Eine Triole passt hier nicht.');
     }
 
+    const gap = createGap(rests, leavesOpen(existing.at(-1)!));
     // Steht am Cursor eine Pause, bleibt auch der erste Platz der Triole frei.
     const slots: (model.Beat | undefined)[] = [...noteBeats];
     if (existing[0]!.isRest && slots.length > 0 && slots.length < 3) {
@@ -268,7 +312,7 @@ export function createTriplet(voice: model.Voice, index: number, duration: model
         applyRhythm(beat, rhythm, TRIPLET);
         return beat;
     });
-    replaceBeats(voice, index, region.count, [...triplet, ...rests.map(rest => createRest(rest))]);
+    replaceBeats(voice, index, region.count, [...triplet, ...gap]);
     return DONE;
 }
 
@@ -308,6 +352,7 @@ export function dissolveTuplet(voice: model.Voice, span: Span): Result {
     const plain = pattern.map((rhythm, slot) => {
         const beat = sources[slot] ?? new model.Beat();
         applyRhythm(beat, rhythm, NO_TUPLET);
+        beat.isEmpty = beat.notes.length === 0;
         return beat;
     });
     replaceBeats(voice, span.start, group.length, plain);

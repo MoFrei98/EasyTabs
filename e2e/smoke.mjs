@@ -119,15 +119,6 @@ try {
     await menu('Rückgängig');
     await page.waitForFunction(() => document.getElementById('position').textContent.includes('von 4'));
 
-    // Der Triolen-Knopf ändert seine Beschriftung, das Blatt darf dabei nicht verrutschen.
-    const sheetTop = () => page.locator('#sheet').evaluate(sheet => sheet.getBoundingClientRect().top);
-    assert.equal(await text('#triplet'), 'Triole auflösen');
-    const topInTriplet = await sheetTop();
-    await page.keyboard.press('Control+ArrowRight');
-    assert.match(await text('#triplet'), /^Triole: 3/);
-    assert.equal(await sheetTop(), topInTriplet);
-    await page.keyboard.press('Control+ArrowLeft');
-
     // Ein Klick auf die dritte Saite im zweiten Takt setzt den Cursor genau dorthin.
     await page.keyboard.press('Control+ArrowRight');
     const box = await settledBox(page.locator('#cursor'));
@@ -135,7 +126,7 @@ try {
     await page.mouse.click(box.x + box.width / 2, box.y + (box.height * 2.7) / 6.4);
     assert.match(await text('#position'), /Takt 2 von 4 · Schlag 1 · Saite 3/);
 
-    // Vier Achtel schreiben, die ersten drei mit der Maus markieren und zur Triole machen.
+    // Vier Achtel schreiben, die ersten drei mit der Maus markieren und unter Takt → Unterteilung triolisch machen.
     for (const fret of ['2', '4', '5', '9']) {
         await page.keyboard.press(fret);
         await page.keyboard.press('Enter');
@@ -152,9 +143,10 @@ try {
     await page.mouse.up();
     assert.equal(await text('#position'), 'Markiert: 3 Noten · Takt 2');
     assert.equal(await page.locator('#selection div').count(), 1);
-    assert.equal(await text('#triplet'), '3 Noten → Triolen');
-    await page.locator('#triplet').click();
-    await page.waitForFunction(() => document.getElementById('triplet').textContent === 'Triole auflösen');
+    assert.equal(await text('#subdivision-now'), 'Straight 1/8');
+    await page.locator('#subdivision summary').click();
+    await page.locator('[data-command="triplets-8"]').click();
+    await page.waitForFunction(() => document.getElementById('subdivision-now').textContent === 'Triolen 1/8');
     await settledBox(page.locator('#cursor'));
     assert.equal(await text('#position'), 'Markiert: 3 Noten · Takt 2');
     await page.screenshot({ path: join(output, '4-markiert.png') });
@@ -163,6 +155,22 @@ try {
     await page.waitForFunction(() => document.getElementById('display-bar').textContent.startsWith('2/'));
     await page.keyboard.press(' ');
     await playing(false);
+
+    // Die vierte Note löschen: Entf macht eine Pause daraus, der Knopf entfernt auch die.
+    const count = async fret => (await fretsShown()).filter(shown => shown === fret).length;
+    assert.equal(await count('9'), 1);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Delete');
+    await page.waitForFunction(() => document.getElementById('message').textContent.includes('Nochmal Entf'));
+    await settledBox(page.locator('#cursor'));
+    assert.equal(await count('9'), 0);
+    await page.locator('#durations button', { hasText: 'Löschen' }).click();
+    await page.waitForFunction(() => document.getElementById('message').textContent === '');
+    await page.keyboard.press('Delete');
+    await page.waitForFunction(() => document.getElementById('message').textContent.includes('nichts, was man löschen'));
+    await page.keyboard.press('Control+ArrowLeft');
+    await page.keyboard.press('Control+ArrowRight');
 
     // Spurdaten im Inspektor ändern, Leisten ein- und ausblenden.
     await page.locator('#tab-track').click();
@@ -186,11 +194,17 @@ try {
     const beats = [3, 6, 9].map((fret, i) =>
         `<TGBeat><preciseStart>${2882880 + i * 960960}</preciseStart><voice empty="false"><duration value="8">` +
         `<divisionType enters="3" times="2"/></duration><note string="2" value="${fret}"/></voice></TGBeat>`);
+    const bars = 90;
+    const lastStart = 2882880 + (bars - 1) * 4 * 2882880;
+    const lastBeat = `<TGBeat><preciseStart>${lastStart}</preciseStart><voice empty="false"><duration value="4"/>` +
+        '<note string="3" value="17"/></voice></TGBeat>';
     const tuxGuitar = join(folder, 'tux.tg');
     await writeFile(tuxGuitar, zipSync({ 'content.xml': strToU8(
-        '<TuxGuitarFile><TGSong><name>Aus TuxGuitar</name><TGMeasureHeader><tempo>90</tempo></TGMeasureHeader><TGTrack><name>G</name>' +
+        '<TuxGuitarFile><TGSong><name>Aus TuxGuitar</name><TGMeasureHeader><tempo>90</tempo></TGMeasureHeader>' +
+        '<TGMeasureHeader/>'.repeat(bars - 1) + '<TGTrack><name>G</name>' +
         [64, 59, 55, 50, 45, 40].map(string => `<TGString>${string}</TGString>`).join('') +
-        `<TGMeasure>${beats.join('')}</TGMeasure></TGTrack></TGSong></TuxGuitarFile>`) }));
+        `<TGMeasure>${beats.join('')}</TGMeasure>${'<TGMeasure/>'.repeat(bars - 2)}<TGMeasure>${lastBeat}</TGMeasure>` +
+        '</TGTrack></TGSong></TuxGuitarFile>') }));
     await app.evaluate(({ dialog }, path) => {
         dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
         dialog.showMessageBox = async () => ({ response: 1 });
@@ -202,7 +216,32 @@ try {
     await page.locator('[data-command="open"]').click();
     await page.waitForFunction(() => document.getElementById('title').value === 'Aus TuxGuitar');
     await settledBox(page.locator('#cursor'));
-    assert.deepEqual((await fretsShown()).filter(fret => fret !== '1'), ['3', '6', '9']);
+    assert.deepEqual((await fretsShown()).filter(fret => fret !== '1').slice(0, 3), ['3', '6', '9']);
+
+    // Zwei Seiten nebeneinander: Der letzte Takt liegt rechts, dort müssen Klick und Cursor genau treffen.
+    await page.locator('#two-pages').click();
+    await page.waitForFunction(() => document.querySelectorAll('.page').length % 2 === 0);
+    await page.keyboard.press('End');
+    const last = await settledBox(page.locator('#cursor'));
+    const pages = await page.locator('.page').evaluateAll(all => all.map(p => p.getBoundingClientRect().toJSON()));
+    const onPage = pages.findIndex(p => last.x > p.left && last.x < p.right && last.y > p.top && last.y < p.bottom);
+    assert.ok(onPage >= 0, `Cursor neben den Seiten: ${JSON.stringify(last)}`);
+    assert.equal(pages[0].top, pages[1].top);
+    await page.screenshot({ path: join(output, '5-zwei-seiten.png') });
+    await page.keyboard.press('Home');
+    await settledBox(page.locator('#cursor'));
+    assert.equal(await page.locator('#viewport').evaluate(viewport => viewport.scrollTop), 0);
+    const firstRight = await page.evaluate(() => {
+        const { left } = document.querySelectorAll('.page')[1].getBoundingClientRect();
+        const line = [...document.querySelectorAll('.at-surface > div')].find(d => d.getBoundingClientRect().left >= left - 1);
+        const { x, y, width, height } = line.getBoundingClientRect();
+        return { x: x + width / 2, y: y + height * 0.75 };
+    });
+    await page.mouse.click(firstRight.x, firstRight.y);
+    const clicked = await settledBox(page.locator('#cursor'));
+    assert.ok(Math.abs(clicked.x + clicked.width / 2 - firstRight.x) < 60, `Klick rechts: ${JSON.stringify({ firstRight, clicked })}`);
+    assert.doesNotMatch(await text('#position'), /^Takt 1 von/);
+    await page.locator('#two-pages').click();
     await page.locator('[data-command="save"]').click();
     await page.waitForTimeout(300);
     assert.equal(await app.evaluate(() => globalThis.suggestedName), 'tux.gp');

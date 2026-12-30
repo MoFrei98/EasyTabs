@@ -1,15 +1,32 @@
 import {
     AlphaTabApi,
+    type IEventEmitter,
+    type IEventEmitterOfT,
     LayoutMode,
     model,
     PlayerMode,
     type rendering,
+    ScrollMode,
     Settings,
     StaveProfile,
     synth,
     TabRhythmMode
 } from '@coderline/alphatab';
 import type { Cursor, Mix, TabEditor } from './editor/editor';
+import { type PageFormat, Pages } from './pages';
+
+/** Breite einer Seite, auf der die Noten in voller Größe stehen. */
+const FULL_WIDTH = 1000;
+/** Nebeneinander sind die Seiten schmaler, dann schrumpfen auch die Noten, aber nur, solange man sie lesen kann. */
+const FULL_WIDTH_SIDE_BY_SIDE = 900;
+const MIN_SCALE = 0.6;
+const MIN_WIDTH = 400;
+/** Seitenverhältnis von A4. */
+const PAGE_RATIO = Math.SQRT2;
+const PAGE_GAP = 16;
+/** Seitenränder bei voller Größe. */
+const PAGE_PADDING = 40;
+const PAGE_BOTTOM = 52;
 
 /** Einstellungen, mit denen geladen, gerechnet und gespeichert wird. */
 export function createSettings(): Settings {
@@ -20,22 +37,25 @@ export function createSettings(): Settings {
     settings.display.staveProfile = StaveProfile.ScoreTab;
     // Ohne Notenzeile stehen Balken und Triolenklammern an der Tabulatur.
     settings.notation.rhythmMode = TabRhythmMode.Automatic;
-    printOnOldPaper(settings.display.resources);
+    settings.display.padding = [PAGE_PADDING, PAGE_PADDING];
+    printOnWhitePaper(settings.display.resources);
     settings.player.playerMode = PlayerMode.EnabledSynthesizer;
     settings.player.soundFont = new URL('soundfont/default.sf3', document.baseURI).toString();
     settings.player.enableUserInteraction = false;
+    // Beim Mitscrollen klebt die gespielte Zeile nicht direkt an der Kopfzeile.
+    settings.player.scrollOffsetY = -30;
     return settings;
 }
 
-/** Braune Tinte statt Schwarz und die Titelschriften aus EasyBooks. Zahlen und Zeichen bleiben gut lesbar. */
-function printOnOldPaper(resources: Settings['display']['resources']): void {
-    const ink = new model.Color(43, 29, 18);
+/** Schwarze Druckfarbe, graue Notenlinien und die Titelschriften aus EasyBooks. */
+function printOnWhitePaper(resources: Settings['display']['resources']): void {
+    const ink = new model.Color(24, 24, 27);
     resources.mainGlyphColor = ink;
     resources.scoreInfoColor = ink;
-    resources.barSeparatorColor = new model.Color(70, 48, 30);
-    resources.staffLineColor = new model.Color(139, 112, 78);
-    resources.secondaryGlyphColor = new model.Color(43, 29, 18, 120);
-    resources.barNumberColor = new model.Color(142, 42, 30);
+    resources.barSeparatorColor = new model.Color(60, 60, 66);
+    resources.staffLineColor = new model.Color(140, 140, 148);
+    resources.secondaryGlyphColor = new model.Color(24, 24, 27, 120);
+    resources.barNumberColor = new model.Color(120, 120, 128);
     resources.titleFont = new model.Font('Tangerine', 58, model.FontStyle.Plain, model.FontWeight.Bold);
     resources.subTitleFont = new model.Font('Fell', 24);
     resources.wordsFont = new model.Font('Alegreya', 16);
@@ -43,6 +63,8 @@ function printOnOldPaper(resources: Settings['display']['resources']): void {
 
 interface Elements {
     viewport: HTMLElement;
+    /** Hier liegen die weißen Blätter, genau unter `score`. */
+    pages: HTMLElement;
     score: HTMLElement;
     cursor: HTMLElement;
     cursorString: HTMLElement;
@@ -78,13 +100,19 @@ export class TabView {
     /** Die Wiedergabe kennt noch den alten Stand und muss vor dem Start neu geladen werden. */
     private midiOutdated = false;
     private playWhenLoaded = false;
+    private readonly pages: Pages;
 
     constructor(
         settings: Settings,
-        private readonly elements: Elements
+        private readonly elements: Elements,
+        private twoPages: boolean
     ) {
         settings.player.scrollElement = elements.viewport;
+        const { format, scale } = this.fitPages();
+        this.pages = new Pages(format);
+        this.applyPages(settings, format, scale);
         this.api = new AlphaTabApi(elements.score, settings);
+        this.breakIntoPages();
         this.api.postRenderFinished.on(() => this.placeCursor(true));
         this.api.error.on(error => this.onError(error));
         this.api.playerReady.on(() => {
@@ -133,6 +161,92 @@ export class TabView {
             // Beim teilweisen Zeichnen bleibt der Titelkopf alt, deshalb am Anfang alles neu.
             ...(from > 0 && { firstChangedMasterBar: from })
         });
+    }
+
+    /** Zwei Seiten nebeneinander oder eine Seite unter der anderen. */
+    setTwoPages(on: boolean): void {
+        this.twoPages = on;
+        this.refitPages(true);
+    }
+
+    /** Wie groß eine Seite im Fenster sein kann. */
+    private fitPages(): { format: PageFormat; scale: number } {
+        const { viewport } = this.elements;
+        const { paddingLeft, paddingRight } = getComputedStyle(viewport);
+        const free = viewport.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+        const columns = this.twoPages ? 2 : 1;
+        const width = Math.floor(
+            Math.max(MIN_WIDTH, Math.min(FULL_WIDTH, (free - (columns - 1) * PAGE_GAP) / columns))
+        );
+        const scale = this.twoPages ? Math.max(MIN_SCALE, Math.min(1, width / FULL_WIDTH_SIDE_BY_SIDE)) : 1;
+        return {
+            scale,
+            format: {
+                width,
+                height: Math.round(width * PAGE_RATIO),
+                top: PAGE_PADDING * scale,
+                bottom: PAGE_BOTTOM * scale,
+                columns,
+                gap: PAGE_GAP
+            }
+        };
+    }
+
+    private applyPages(settings: Settings, format: PageFormat, scale: number): void {
+        this.pages.format = format;
+        settings.display.scale = scale;
+        // Nebeneinander sieht man fast alles zugleich, da soll das Blatt nicht bei jeder Zeile rutschen.
+        settings.player.scrollMode = this.twoPages ? ScrollMode.OffScreen : ScrollMode.Continuous;
+        this.elements.score.style.width = `${format.width}px`;
+        this.elements.pages.parentElement!.style.width = `${format.columns * (format.width + format.gap) - format.gap}px`;
+    }
+
+    private refitPages(force: boolean): void {
+        const { format, scale } = this.fitPages();
+        if (force || format.width !== this.pages.format.width) {
+            this.applyPages(this.api.settings, format, scale);
+            this.api.updateSettings();
+            this.api.render();
+        }
+    }
+
+    /** Greift ein, bevor alphaTab seine Notenzeilen anordnet und deren Lage benutzt. */
+    private breakIntoPages(): void {
+        const { renderer } = this.api;
+        before(renderer.preRender, () => this.pages.begin());
+        before(renderer.partialLayoutFinished, part => this.pages.place(part));
+        before(renderer.renderFinished, result => {
+            result.totalHeight = this.pages.totalHeight;
+            this.drawPages();
+        });
+        before(renderer.postRenderFinished, () => {
+            if (this.api.boundsLookup) {
+                this.pages.moveBounds(this.api.boundsLookup);
+            }
+        });
+        let timer = 0;
+        new ResizeObserver(() => {
+            clearTimeout(timer);
+            timer = window.setTimeout(() => this.refitPages(false), 60);
+        }).observe(this.elements.viewport);
+    }
+
+    private drawPages(): void {
+        const { pages } = this;
+        const { width, height } = pages.format;
+        this.elements.pages.parentElement!.style.height = `${pages.totalHeight}px`;
+        this.elements.pages.replaceChildren(
+            ...Array.from({ length: pages.sheets }, (_, index) => {
+                const { x, y } = pages.origin(index);
+                const page = document.createElement('div');
+                page.className = 'page';
+                page.style.cssText = `left:${x}px;top:${y}px;width:${width}px;height:${height}px`;
+                if (index < pages.count && pages.count > 1) {
+                    page.dataset['number'] = `${index + 1}`;
+                }
+                return page;
+            })
+        );
     }
 
     setNotation(visible: boolean): void {
@@ -229,7 +343,15 @@ export class TabView {
             if (box.bottom > view.bottom - margin) {
                 viewport.scrollBy({ top: box.bottom - view.bottom + margin });
             } else if (box.top < view.top + margin) {
-                viewport.scrollBy({ top: box.top - view.top - margin });
+                // In der ersten Zeile soll auch der Titelkopf wieder zu sehen sein.
+                const isFirst = barBounds.masterBarBounds.staffSystemBounds?.index === 0;
+                viewport.scrollBy({ top: isFirst ? -viewport.scrollTop : box.top - view.top - margin });
+            }
+            // Zwei Seiten können in einem schmalen Fenster breiter sein als die Ansicht.
+            if (box.right > view.right - margin) {
+                viewport.scrollBy({ left: box.right - view.right + margin });
+            } else if (box.left < view.left + margin) {
+                viewport.scrollBy({ left: box.left - view.left - margin });
             }
         }
     }
@@ -241,16 +363,17 @@ export class TabView {
     /** Hinterlegt die markierten Schläge mit einem Balken je Zeile. */
     private drawSelection(): void {
         const { editor } = this;
-        const rows = new Map<number, { left: number; right: number; top: number; bottom: number }>();
+        const rows = new Map<rendering.StaffSystemBounds | null, { left: number; right: number; top: number; bottom: number }>();
         for (const beat of editor?.selection ? editor.selectedBeats : []) {
             const bounds = this.tabBounds(beat);
             if (!bounds) {
                 continue;
             }
             const { barBounds, visualBounds, onNotesX } = bounds;
+            const system = barBounds.masterBarBounds.staffSystemBounds;
             const { lineSpacing } = barBounds;
             const top = barBounds.getLineY(0) - lineSpacing;
-            const row = rows.get(top) ?? {
+            const row = rows.get(system) ?? {
                 left: Infinity,
                 right: -Infinity,
                 top,
@@ -259,7 +382,7 @@ export class TabView {
             // Der Platz bis zur nächsten Note gehört nicht dazu, sonst wirkt sie mitmarkiert.
             row.left = Math.min(row.left, onNotesX - lineSpacing);
             row.right = Math.max(row.right, visualBounds.x + visualBounds.w, onNotesX + lineSpacing);
-            rows.set(top, row);
+            rows.set(system, row);
         }
         this.elements.selection.replaceChildren(
             ...[...rows.values()].map(({ left, right, top, bottom }) => {
@@ -307,7 +430,7 @@ export class TabView {
         const origin = this.elements.score.getBoundingClientRect();
         const x = event.clientX - origin.left;
         const y = event.clientY - origin.top;
-        const picked = lookup.getBeatAtPos(x, y);
+        const picked = this.pages.systemAt(lookup, { x, y })?.findBarAtPos(x)?.findBeatAtPos(x);
         const beat = picked?.voice.bar.voices[0]?.beats[picked.voice.index === 0 ? picked.index : 0];
         if (!beat) {
             return null;
@@ -328,6 +451,18 @@ export class TabView {
         this.elements.score.classList.toggle('playing', this.playing);
         this.onPlayerChange({ ready: this.ready, playing: this.playing });
     }
+}
+
+/** Führt `action` vor allen Zuhörern eines Ereignisses aus, auch vor denen von alphaTab selbst. */
+function before<T>(emitter: IEventEmitterOfT<T>, action: (argument: T) => void): void;
+function before(emitter: IEventEmitter, action: () => void): void;
+function before<T>(emitter: object, action: (argument: T) => void): void {
+    const source = emitter as { trigger(argument: T): void };
+    const { trigger } = source;
+    source.trigger = argument => {
+        action(argument);
+        trigger.call(source, argument);
+    };
 }
 
 function mixOf({ playbackInfo: { volume, balance, isMute, isSolo } }: model.Track): Mix {
