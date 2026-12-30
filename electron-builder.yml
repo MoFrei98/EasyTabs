@@ -1,0 +1,24 @@
+# Packt EasyTabs als eine einzelne .exe, die ohne Installation startet.
+appId: io.github.mofrei98.easytabs
+productName: EasyTabs
+directories:
+    output: dist
+files:
+    - out/**
+    - package.json
+    # alles Nötige ist schon in out/ gebündelt
+    - '!node_modules/**'
+    # Lizenztexte der mitgelieferten Schriften
+    - src/renderer/src/assets/fonts/*.txt
+electronLanguages: [de, en-US]
+# Unkomprimiert: größere Datei (rund 340 statt 110 MB), startet aber in 3 statt 6 Sekunden.
+compression: store
+win:
+    icon: build/icon.png
+    target:
+        - target: portable
+          arch: x64
+portable:
+    artifactName: EasyTabs.exe
+    # Beim Start entpackt sich die Datei erst, solange zeigt sie dieses Bild.
+    splashImage: build/splash.bmp

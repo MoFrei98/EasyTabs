@@ -1,0 +1,10 @@
+node_modules/
+out/
+dist/
+*.log
+.idea/
+.vscode/
+e2e/output/
+# Notenschrift und Klänge, die alphaTab beim Bauen hierher kopiert
+src/renderer/public/font/
+src/renderer/public/soundfont/

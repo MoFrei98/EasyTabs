@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="de">
+    <head>
+        <meta charset="utf-8" />
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data: blob:; img-src 'self' data:; connect-src 'self' ws: blob:"
+        />
+        <title>EasyTabs</title>
+        <link rel="stylesheet" href="/src/style.css" />
+    </head>
+    <body>
+        <header class="topbar" role="toolbar" aria-label="Datei und Wiedergabe">
+            <div class="group">
+                <span class="brand" aria-hidden="true">Easy Tabs</span>
+                <button data-icon="palette" data-command="toggle-palette" title="Werkzeuge ein/aus (F2)"></button>
+                <button data-icon="tracks" data-command="toggle-tracks" title="Spuren ein/aus (F3)"></button>
+                <button data-icon="inspector" data-command="toggle-inspector" title="Song und Spur ein/aus (F4)"></button>
+                <span class="gap"></span>
+                <button data-icon="new" data-command="new" title="Neuer Tab (Strg+N)"></button>
+                <button data-icon="open" data-command="open" title="Datei öffnen (Strg+O)"></button>
+                <button data-icon="save" data-command="save" title="Speichern (Strg+S)"></button>
+                <span class="gap"></span>
+                <button data-icon="undo" data-command="undo" title="Rückgängig (Strg+Z)"></button>
+                <button data-icon="redo" data-command="redo" title="Wiederholen (Strg+Y)"></button>
+            </div>
+
+            <div class="transport">
+                <button data-icon="start" data-command="go-start" title="Zum Anfang"></button>
+                <button data-icon="back" data-command="previous-bar" title="Ein Takt zurück (Strg+←)"></button>
+                <button id="play" data-command="play-pause" title="Start / Pause (Leertaste)" aria-label="Start / Pause" aria-pressed="false" disabled>
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path class="play" d="M5 3v10l8-5z" /><path class="pause" d="M4 3h3v10H4zM9 3h3v10H9z" /></svg>
+                </button>
+                <button data-icon="forward" data-command="next-bar" title="Ein Takt vor (Strg+→)"></button>
+                <button data-icon="end" data-command="go-end" title="Zum letzten Takt"></button>
+                <div class="display">
+                    <div id="display-track"></div>
+                    <div class="display-line">
+                        <span id="display-bar" title="Takt"></span>
+                        <span id="display-time" title="Zeit">00:00 / 00:00</span>
+                        <label title="Tempo in Vierteln pro Minute"><span class="music">&#xE1D5;</span> = <input id="tempo" type="number" min="20" max="400" step="1" aria-label="Tempo" /></label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="group end">
+                <button id="metronome" data-icon="metronome" title="Metronom ein/aus" aria-pressed="false"></button>
+                <select id="speed" title="Abspielgeschwindigkeit" aria-label="Abspielgeschwindigkeit">
+                    <option value="0.5">50 %</option>
+                    <option value="0.75">75 %</option>
+                    <option value="1" selected>100 %</option>
+                </select>
+                <button data-icon="help" data-command="help" title="Tastenkürzel (F1)"></button>
+            </div>
+        </header>
+
+        <div class="workspace">
+            <aside id="palette" aria-label="Werkzeuge">
+                <section class="triplets" aria-label="Triolen">
+                    <button id="triplet" data-command="triplet"></button>
+                    <button id="triplet-lock" data-command="triplet-lock" title="Fortlaufend Triolen: Jede neue Eingabe wird Teil einer Triole (Umschalt+T)">Dauer-Triolen</button>
+                </section>
+                <section id="durations" aria-label="Notenwert"></section>
+                <section id="dynamics" aria-label="Lautstärke"></section>
+                <section id="effects" aria-label="Spieltechnik"></section>
+                <section class="wide" aria-label="Takt">
+                    <button id="repeat-start" data-command="repeat-start" class="music" title="Wiederholung ab hier">&#xE040;</button>
+                    <button id="repeat-end" data-command="repeat-end" class="music" title="Wiederholung bis hier">&#xE041;</button>
+                    <button data-command="insert-bar" title="Takt vor dem Cursor einfügen (Strg+I)">+ Takt</button>
+                    <button data-command="delete-bar" title="Takt löschen (Strg+Entf)">− Takt</button>
+                </section>
+                <section>
+                    <label class="check"><input id="notation" type="checkbox" checked /> Notenzeile</label>
+                </section>
+            </aside>
+
+            <main id="viewport" tabindex="0" aria-label="Tabulatur">
+                <div id="sheet">
+                    <div id="score"></div>
+                    <div id="selection" aria-hidden="true"></div>
+                    <div id="cursor" hidden><div id="cursor-string"></div></div>
+                </div>
+            </main>
+
+            <aside id="inspector" aria-label="Angaben zu Song und Spur">
+                <div class="booklet">Programmheft</div>
+                <div class="tabs">
+                    <button id="tab-song">Song</button>
+                    <button id="tab-track">Spur</button>
+                </div>
+                <div id="inspector-song"></div>
+                <div id="inspector-track"></div>
+            </aside>
+        </div>
+
+        <section id="tracks" aria-label="Spuren"></section>
+
+        <footer class="status">
+            <span id="position"></span>
+            <span id="message" role="status"></span>
+            <span class="hint">Über Noten ziehen = markieren · <b>T = Triole</b> · Ziffern = Bund · F1 = Hilfe</span>
+        </footer>
+
+        <dialog id="new-dialog">
+            <form method="dialog">
+                <h2>Neuer Tab</h2>
+                <label>Titel <input name="title" type="text" maxlength="200" placeholder="Unbenannt" /></label>
+                <label>Stimmung <select name="tuning"></select></label>
+                <label>Taktart <select name="time"></select></label>
+                <label>Tempo (Viertel pro Minute) <input name="tempo" type="number" min="20" max="400" value="120" required /></label>
+                <div class="actions">
+                    <button value="cancel" formnovalidate>Abbrechen</button>
+                    <button value="create" class="primary">Anlegen</button>
+                </div>
+            </form>
+        </dialog>
+
+        <dialog id="help-dialog">
+            <form method="dialog">
+                <h2>Tastenkürzel</h2>
+                <dl id="help-list"></dl>
+                <div class="actions"><button value="close" class="primary">Schließen</button></div>
+            </form>
+        </dialog>
+
+        <script type="module" src="/src/main.ts"></script>
+    </body>
+</html>
