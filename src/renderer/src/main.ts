@@ -1,5 +1,5 @@
 import { model } from '@coderline/alphatab';
-import type { MenuCommand, OpenedFile, SavedFile } from '../../shared/ipc';
+import { type MenuCommand, type OpenedFile, type SavedFile, type SubdivisionCommand, SUBDIVISIONS } from '../../shared/ipc';
 import { create, element, pressed, show } from './dom';
 import { isEditableTrack, TabEditor } from './editor/editor';
 import { gpFileName, isCurrentFormat, readScore, writeScore } from './editor/files';
@@ -35,8 +35,7 @@ const DYNAMICS = [
 const viewport = element('viewport');
 const tempoInput = element<HTMLInputElement>('tempo');
 const notationInput = element<HTMLInputElement>('notation');
-const tripletButton = element<HTMLButtonElement>('triplet');
-const lockButton = element<HTMLButtonElement>('triplet-lock');
+const twoPagesButton = element<HTMLButtonElement>('two-pages');
 const playButton = element<HTMLButtonElement>('play');
 const metronomeButton = element<HTMLButtonElement>('metronome');
 const speedSelect = element<HTMLSelectElement>('speed');
@@ -44,13 +43,18 @@ const newDialog = element<HTMLDialogElement>('new-dialog');
 const helpDialog = element<HTMLDialogElement>('help-dialog');
 
 const settings = createSettings();
-const view = new TabView(settings, {
-    viewport,
-    score: element('score'),
-    cursor: element('cursor'),
-    cursorString: element('cursor-string'),
-    selection: element('selection')
-});
+const view = new TabView(
+    settings,
+    {
+        viewport,
+        pages: element('pages'),
+        score: element('score'),
+        cursor: element('cursor'),
+        cursorString: element('cursor-string'),
+        selection: element('selection')
+    },
+    localStorage.getItem('pages') === 'two'
+);
 
 let editor: TabEditor;
 let file: { path: string; name: string } | null = null;
@@ -93,6 +97,23 @@ const durationButtons = INPUT_DURATIONS.map(duration => {
 const dotButton = addButton('durations', '\uE1E7', 'Punktiert (.)', 'music');
 dotButton.addEventListener('click', () => editor.toggleDot());
 addButton('durations', '\uE4E5', 'Pause (R)', 'music').addEventListener('click', () => editor.enterRest());
+const deleteButton = addButton('durations', '', 'Note oder Pause löschen (Entf)', 'wide-button');
+deleteButton.append(icon('delete'), 'Löschen');
+deleteButton.addEventListener('click', () => editor.delete());
+
+const SUBDIVISION_HINTS = {
+    straight: (name: string) => `Gerade ${name}`,
+    triplets: (name: string) => `${name} als Triolen: drei in der Zeit von zwei`,
+    shuffle: (name: string) => `Shuffle: ${name} gerade geschrieben, triolisch gespielt`
+};
+const subdivisionButtons = (Object.keys(SUBDIVISIONS) as (keyof typeof SUBDIVISIONS)[]).flatMap(kind =>
+    SUBDIVISIONS[kind].map(duration => {
+        const { name, glyph } = DURATIONS[duration]!;
+        const button = addButton(kind, glyph, SUBDIVISION_HINTS[kind](name), 'music');
+        button.dataset['command'] = `${kind}-${duration}`;
+        return { kind, duration, button };
+    })
+);
 
 const dynamicsButtons = DYNAMICS.map(([dynamics, name, glyph]) => {
     const button = addButton('dynamics', glyph, name, 'music');
@@ -114,14 +135,13 @@ function addButton(groupId: string, label: string, title: string, className = ''
 }
 
 function refreshControls(): void {
-    const { score, staff, cursor, input, selection, selectedNotes, selectedBeats, isInTuplet } = editor;
+    const { score, staff, cursor, input, selection, selectedNotes, selectedBeats } = editor;
     const rhythm = selection ? (selectedBeats.find(beat => !beat.isRest) ?? input) : input;
     for (const { duration, button } of durationButtons) {
         pressed(button, duration === rhythm.duration);
     }
     pressed(dotButton, rhythm.dots > 0);
-    refreshTriplet(isInTuplet, selection ? selectedBeats.filter(beat => !beat.isRest).length : null);
-    pressed(lockButton, editor.tripletLock);
+    refreshSubdivision();
     for (const { effect, button } of effectButtons) {
         pressed(button, selectedNotes.length > 0 && selectedNotes.every(note => hasEffect(note, effect)));
         button.disabled = selectedNotes.length === 0;
@@ -148,18 +168,21 @@ function refreshControls(): void {
     });
 }
 
-function refreshTriplet(dissolves: boolean, marked: number | null): void {
-    const { name } = DURATIONS[editor.input.duration]!;
-    if (dissolves) {
-        tripletButton.textContent = 'Triole auflösen';
-        tripletButton.title = 'Wieder normale Noten daraus machen (T)';
-    } else if (marked !== null) {
-        tripletButton.textContent = marked === 1 ? '1 Note → Triole' : `${marked} Noten → Triolen`;
-        tripletButton.title = 'Je drei markierte Noten werden eine Triole (T)';
-    } else {
-        tripletButton.textContent = `Triole: 3 × ${name}`;
-        tripletButton.title = `Drei Noten in der Zeit von zwei ${name} (T). Oder erst Noten markieren.`;
+/** Zeigt am Menüpunkt, was gerade gilt, auch wenn er zugeklappt ist. */
+function refreshSubdivision(): void {
+    const { subdivision, shuffle } = editor;
+    for (const { kind, duration, button } of subdivisionButtons) {
+        pressed(
+            button,
+            kind === 'shuffle'
+                ? duration === shuffle
+                : duration === subdivision.duration && subdivision.triplet === (kind === 'triplets')
+        );
+        button.disabled = !editor.isEditable;
     }
+    const value = subdivision.duration === 1 ? 'Ganze' : `1/${subdivision.duration}`;
+    element('subdivision-now').textContent =
+        `${subdivision.triplet ? 'Triolen' : 'Straight'} ${value}${shuffle ? ' · Shuffle' : ''}`;
 }
 
 function describePosition(): string {
@@ -305,21 +328,40 @@ const commands: Record<MenuCommand, () => void> = {
     'repeat-start': () => editor.toggleRepeatStart(),
     'repeat-end': () => editor.toggleRepeatEnd(),
     triplet: () => editor.toggleTriplet(),
-    'triplet-lock': () => editor.toggleTripletLock(),
+    ...subdivisionCommands(),
+    rest: () => editor.enterRest(),
+    delete: () => editor.delete(),
     'play-pause': () => view.togglePlay(),
     'go-start': () => {
         view.stop();
         editor.moveTo({ bar: 0, beat: 0 });
     },
-    'previous-bar': () => editor.moveBar(-1),
-    'next-bar': () => editor.moveBar(1),
     'go-end': () => editor.moveTo({ bar: Number.MAX_SAFE_INTEGER, beat: 0 }),
+    'toggle-pages': () => showTwoPages(twoPagesButton.getAttribute('aria-pressed') !== 'true'),
     'toggle-notation': () => notationInput.click(),
     'toggle-palette': () => togglePanel('palette'),
     'toggle-inspector': () => togglePanel('inspector'),
     'toggle-tracks': () => togglePanel('tracks'),
     help: () => helpDialog.showModal()
 };
+
+function subdivisionCommands(): Record<SubdivisionCommand, () => void> {
+    return Object.fromEntries(
+        subdivisionButtons.map(({ kind, duration }) => [
+            `${kind}-${duration}`,
+            () =>
+                kind === 'shuffle'
+                    ? editor.toggleShuffle(duration as 8 | 16)
+                    : editor.setSubdivision({ duration, triplet: kind === 'triplets' })
+        ])
+    ) as Record<SubdivisionCommand, () => void>;
+}
+
+function showTwoPages(on: boolean): void {
+    localStorage.setItem('pages', on ? 'two' : 'one');
+    pressed(twoPagesButton, on);
+    view.setTwoPages(on);
+}
 
 /** Ob das Element selbst Tasten braucht, etwa ein Textfeld. */
 function typingIn(target: EventTarget | null): boolean {
@@ -362,6 +404,18 @@ for (const bar of [document.querySelector('.topbar')!, element('palette')]) {
         }
     });
 }
+
+// Die Unterteilung bleibt so auf- oder zugeklappt, wie man sie verlassen hat.
+const subdivisionPanel = element<HTMLDetailsElement>('subdivision');
+subdivisionPanel.open = localStorage.getItem('subdivision') === 'open';
+subdivisionPanel.addEventListener('toggle', () =>
+    localStorage.setItem('subdivision', subdivisionPanel.open ? 'open' : 'closed')
+);
+subdivisionPanel.querySelector('summary')!.addEventListener('click', event => {
+    if (event.detail > 0) {
+        viewport.focus();
+    }
+});
 
 // Nach einem Mausklick im Mixer soll die Leertaste abspielen und nicht den Knopf noch einmal drücken.
 element('tracks').addEventListener('click', event => {
@@ -449,6 +503,7 @@ for (const name of ['palette', 'inspector', 'tracks'] as const) {
     element(name).hidden = localStorage.getItem(`panel-${name}`) === 'hidden';
     showPanelState(name);
 }
+pressed(twoPagesButton, localStorage.getItem('pages') === 'two');
 if (localStorage.getItem('notation') === 'off') {
     notationInput.checked = false;
     view.setNotation(false);
@@ -464,13 +519,18 @@ newDialog
     .querySelector('select[name="time"]')!
     .append(...TIME_SIGNATURES.map(time => new Option(time, time)));
 element('help-list').append(
-    ...HELP.flatMap(([keys, description]) => {
-        const term = document.createElement('dt');
-        term.textContent = keys;
-        const detail = document.createElement('dd');
-        detail.textContent = description;
-        return [term, detail];
-    })
+    ...HELP.map(([title, entries]) =>
+        create(
+            'section',
+            {},
+            create('h3', {}, title),
+            create(
+                'dl',
+                {},
+                ...entries.flatMap(([keys, description]) => [create('dt', {}, keys), create('dd', {}, description)])
+            )
+        )
+    )
 );
 
 showEditor(

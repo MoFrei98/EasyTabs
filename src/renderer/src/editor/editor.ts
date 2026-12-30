@@ -7,18 +7,22 @@ import {
     editableVoice,
     type Effect,
     insertBar,
+    isBlank,
+    NOTHING_HERE,
     refuse,
+    removeBeat,
     removeNote,
     type Result,
     setDynamics,
     setFret,
     setRhythm,
     setTempo,
+    settle,
     toggleEffect,
     toggleEffects
 } from './operations';
-import { INPUT_DURATIONS, type Rhythm, tupletSpans } from './rhythm';
-import { createTriplet, dissolveTuplet, dissolveTuplets, markTriplets, setRhythms } from './triplets';
+import { INPUT_DURATIONS, type Rhythm, TRIPLET, tupletSpans } from './rhythm';
+import { createTriplet, dissolveTuplet, dissolveTuplets, markTriplets, setRhythms, subdivide } from './triplets';
 
 export interface Cursor {
     track: number;
@@ -35,6 +39,15 @@ export interface Selection {
     start: BeatPosition;
     end: BeatPosition;
 }
+
+/** Wie die Zählzeit geteilt wird: straight oder triolisch, in welchem Notenwert. */
+export interface Subdivision {
+    duration: model.Duration;
+    triplet: boolean;
+}
+
+/** Shuffle: Gerade notierte Achtel oder Sechzehntel klingen triolisch. */
+export const SHUFFLE = { 8: model.TripletFeel.Triplet8th, 16: model.TripletFeel.Triplet16th } as const;
 
 /** Angaben zum Stück, die der Editor ändern kann. */
 export const SONG_FIELDS = [
@@ -276,7 +289,7 @@ export class TabEditor {
     /** Setzt eine Pause mit dem gewählten Notenwert und geht weiter. */
     enterRest(): void {
         if (this.selection) {
-            this.deleteNote();
+            this.clearSelectedNotes();
             return;
         }
         this.edit(voice => {
@@ -285,21 +298,110 @@ export class TabEditor {
             if (!beat.hasTuplet) {
                 setRhythm(voice, this.position.beat, this.input, { keepFollowingNotes: true });
             }
+            beat.isEmpty = false;
             this.advance();
             return { ok: true };
         });
     }
 
-    /** Löscht die Note am Cursor oder alle markierten Noten. Die Zeit bleibt als Pause stehen. */
-    deleteNote(): void {
+    /**
+     * Löscht die Note am Cursor oder alle markierten, ihre Zeit bleibt als Pause stehen.
+     * Stehen dort nur Pausen, verschwinden sie, und der Rest des Takts rückt auf.
+     */
+    delete(): void {
         if (this.selection) {
-            this.editSelection((_, beats) => {
-                beats.forEach(clearNotes);
-                return DONE;
-            });
+            if (this.selectedBeats.some(beat => !beat.isRest)) {
+                this.clearSelectedNotes('Noten gelöscht. Nochmal Entf entfernt auch die Pausen.');
+            } else {
+                this.removeSelectedRests();
+            }
             return;
         }
-        this.edit(voice => removeNote(voice.beats[this.position.beat]!, this.position.string));
+        this.edit(voice => {
+            const beat = voice.beats[this.position.beat]!;
+            if (beat.isEmpty) {
+                return refuse(isBlank(voice) ? 'Der Takt ist leer. Strg+Entf löscht den ganzen Takt.' : NOTHING_HERE);
+            }
+            if (beat.isRest) {
+                return removeBeat(voice, this.position.beat);
+            }
+            const result = removeNote(beat, this.position.string);
+            return result.ok && beat.isRest
+                ? { ok: true, message: 'Note gelöscht. Nochmal Entf entfernt auch die Pause.' }
+                : result;
+        });
+    }
+
+    /** Rücktaste: Steht am Cursor noch nichts, verschwindet die letzte Eingabe davor samt ihrer Zeit. */
+    deleteBack(): void {
+        const previous = this.selection || !this.isFree(this.position) ? null : this.lastEntryBefore(this.position);
+        if (!previous) {
+            this.delete();
+            return;
+        }
+        this.edit(
+            voice => {
+                this.position = { ...this.position, ...previous };
+                const beat = voice.beats[previous.beat]!;
+                if (beat.hasTuplet && !beat.isRest) {
+                    // Der Platz in der Triole bleibt, damit man die Note gleich neu tippen kann.
+                    clearNotes(beat);
+                    return DONE;
+                }
+                return removeBeat(voice, previous.beat);
+            },
+            { bar: previous.bar }
+        );
+    }
+
+    private clearSelectedNotes(message?: string): void {
+        this.editSelection((_, beats) => {
+            beats.forEach(clearNotes);
+            return { ok: true, message };
+        });
+    }
+
+    private removeSelectedRests(): void {
+        const selection = this.selection!;
+        const bars = barsOf(selection).filter(bar => {
+            const voice = this.staff.bars[bar]!.voices[0]!;
+            return !isBlank(voice) && this.selectedIn(selection, bar).some(beat => !beat.isEmpty);
+        });
+        this.transact(bars.length > 0 ? bars : [selection.start.bar], () => {
+            if (bars.length === 0) {
+                return refuse(NOTHING_HERE);
+            }
+            for (const bar of bars) {
+                const voice = this.staff.bars[bar]!.voices[0]!;
+                for (const beat of this.selectedIn(selection, bar)) {
+                    // Von einer Triole aus Pausen ist nach dem ersten Schlag schon die ganze Gruppe weg.
+                    const index = voice.beats.indexOf(beat);
+                    const result = index < 0 || beat.isEmpty ? DONE : removeBeat(voice, index);
+                    if (!result.ok) {
+                        return result;
+                    }
+                }
+            }
+            this.position = { ...this.position, ...selection.start };
+            return DONE;
+        });
+    }
+
+    /** Ob an dieser Stelle weder eine Note noch eine selbst gesetzte Pause steht. */
+    private isFree({ bar, beat }: BeatPosition): boolean {
+        const voice = this.staff.bars[bar]?.voices[0];
+        return !!voice && (isBlank(voice) || !!voice.beats[beat]?.isEmpty);
+    }
+
+    private lastEntryBefore({ bar, beat }: BeatPosition): BeatPosition | null {
+        for (const [at, end] of [[bar, beat], [bar - 1, this.beatsIn(bar - 1)]] as const) {
+            for (let index = end - 1; index >= 0; index--) {
+                if (!this.isFree({ bar: at, beat: index })) {
+                    return { bar: at, beat: index };
+                }
+            }
+        }
+        return null;
     }
 
     // --- Rhythmus -------------------------------------------------------------------------
@@ -369,6 +471,90 @@ export class TabEditor {
         this.tripletLock = !this.tripletLock;
         this.lastDigit = null;
         this.notify(null, this.tripletLock ? 'Fortlaufende Triolen an.' : 'Fortlaufende Triolen aus.');
+    }
+
+    // --- Unterteilung ---------------------------------------------------------------------
+
+    /** Unterteilung der Markierung, der Triole am Cursor oder sonst der nächsten Eingabe. */
+    get subdivision(): Subdivision {
+        const beat = this.selection
+            ? this.selectedBeats.find(({ isRest }) => !isRest)
+            : this.currentBeat?.hasTuplet
+              ? this.currentBeat
+              : null;
+        return beat
+            ? { duration: beat.duration, triplet: beat.tupletNumerator === TRIPLET.numerator }
+            : { duration: this.input.duration, triplet: this.tripletLock };
+    }
+
+    /**
+     * Stellt die Unterteilung ein. Sie gilt für die markierten Noten oder ab dem Cursor bis zum Taktende
+     * und für alles, was man danach schreibt. Straight schaltet auch einen Shuffle aus.
+     */
+    setSubdivision({ duration, triplet }: Subdivision): void {
+        this.input = { duration, dots: 0 };
+        this.tripletLock = triplet;
+        this.lastDigit = null;
+        const { selection } = this;
+        const from = this.position.beat;
+        const hasNotes = this.selectedBeats.concat(selection ? [] : this.beatsFrom(from)).some(beat => !beat.isRest);
+        const shuffled = triplet ? [] : this.feelBars().filter(bar => this.feelAt(bar) !== model.TripletFeel.NoTripletFeel);
+        const straighten = () =>
+            shuffled.forEach(bar => (this.score.masterBars[bar]!.tripletFeel = model.TripletFeel.NoTripletFeel));
+
+        if (hasNotes && selection) {
+            this.editSelection((voice, beats) => {
+                straighten();
+                return subdivide(voice, beats, duration, triplet);
+            });
+        } else if (hasNotes || shuffled.length > 0) {
+            this.edit(voice => {
+                straighten();
+                const result = hasNotes ? subdivide(voice, voice.beats.slice(from), duration, triplet) : DONE;
+                return result.ok && hasNotes
+                    ? { ok: true, message: 'Umgestellt ab dem Cursor bis zum Ende des Takts.' }
+                    : result;
+            });
+        } else {
+            this.notify(null);
+        }
+    }
+
+    /** Der Shuffle am Cursor: 8 oder 16, `null` ohne. */
+    get shuffle(): keyof typeof SHUFFLE | null {
+        const feel = this.feelAt(this.selection?.start.bar ?? this.position.bar);
+        return feel === SHUFFLE[8] ? 8 : feel === SHUFFLE[16] ? 16 : null;
+    }
+
+    /** Schaltet den Shuffle für die markierten Takte um, sonst ab dem Cursor bis zum nächsten Wechsel. */
+    toggleShuffle(duration: keyof typeof SHUFFLE): void {
+        const feel = this.shuffle === duration ? model.TripletFeel.NoTripletFeel : SHUFFLE[duration];
+        const bars = this.feelBars();
+        this.edit(
+            () => {
+                bars.forEach(bar => (this.score.masterBars[bar]!.tripletFeel = feel));
+                return DONE;
+            },
+            { bar: bars[0]! }
+        );
+    }
+
+    private feelAt(bar: number): model.TripletFeel {
+        return this.score.masterBars[bar]!.tripletFeel;
+    }
+
+    private feelBars(): number[] {
+        if (this.selection) {
+            return barsOf(this.selection);
+        }
+        const { bar } = this.position;
+        const following = this.score.masterBars.slice(bar);
+        const change = following.findIndex(masterBar => masterBar.tripletFeel !== this.feelAt(bar));
+        return following.slice(0, change < 0 ? undefined : change).map(masterBar => masterBar.index);
+    }
+
+    private beatsFrom(beat: number): model.Beat[] {
+        return this.staff.bars[this.position.bar]?.voices[0]?.beats.slice(beat) ?? [];
     }
 
     // --- Spieltechniken, Takte, Stück -----------------------------------------------------
@@ -575,6 +761,13 @@ export class TabEditor {
             restore();
             this.notify(null, result.message);
             return false;
+        }
+        for (const bar of bars) {
+            // Nach dem Löschen des letzten Takts gibt es ihn nicht mehr.
+            const voice = this.staff.bars[bar]?.voices[0];
+            if (voice) {
+                settle(voice);
+            }
         }
         this.document.commit(before.position, new Set(bars), amend);
         this.position = this.clamp(this.position);

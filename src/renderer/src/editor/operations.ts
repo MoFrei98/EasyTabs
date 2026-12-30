@@ -16,6 +16,9 @@ import {
  * Änderungen am Tab. Grundregel: Jede Operation lässt den Takt genau voll,
  * freie Zeit wird mit Pausen aufgefüllt. Geht das nicht, wird nichts verändert
  * und die Operation meldet den Grund.
+ *
+ * Was hinter der letzten Eingabe noch frei ist, bleibt offen: Diese Pausen haben `isEmpty`,
+ * alphaTab zeichnet sie nicht. So stehen im Takt nur Pausen, die jemand gesetzt hat.
  */
 
 export type Result = { ok: true; message?: string } | { ok: false; message: string };
@@ -32,6 +35,20 @@ export function createRest(rhythm: Rhythm, tuplet: Tuplet = NO_TUPLET): model.Be
     return beat;
 }
 
+/** Füllt Zeit außerhalb von Triolen, sichtbar als Pause oder offen. */
+export function createGap(rhythms: readonly Rhythm[], isOpen: boolean): model.Beat[] {
+    return rhythms.map(rhythm => {
+        const beat = createRest(rhythm);
+        beat.isEmpty = isOpen;
+        return beat;
+    });
+}
+
+/** Ob Zeit, die von diesem Schlag übrig bleibt, offen ist. Gesetzte Pausen bleiben sichtbar. */
+export function leavesOpen(beat: model.Beat): boolean {
+    return beat.isEmpty || !beat.isRest;
+}
+
 export function applyRhythm(beat: model.Beat, rhythm: Rhythm, tuplet: Tuplet): void {
     beat.isEmpty = false;
     beat.duration = rhythm.duration;
@@ -40,18 +57,75 @@ export function applyRhythm(beat: model.Beat, rhythm: Rhythm, tuplet: Tuplet): v
     beat.tupletDenominator = tuplet.denominator;
 }
 
-/** Die bearbeitbare Stimme eines Takts. Leere Takte bekommen dabei echte Pausen. */
+/** Ob im Takt noch nichts steht, auch keine selbst gesetzte Pause. */
+export function isBlank(voice: model.Voice): boolean {
+    const { beats } = voice;
+    if (beats.every(beat => beat.isEmpty)) {
+        return true;
+    }
+    const pattern = fillWithRests(0, barTicks(voice.bar.masterBar)) ?? [];
+    return (
+        beats.length === pattern.length &&
+        beats.every((beat, i) => beat.isRest && !beat.hasTuplet && sameTicks(beatTicks(beat), ticksOf(pattern[i]!)))
+    );
+}
+
+/** Die bearbeitbare Stimme eines Takts. Leere Takte sind dabei ganz offen. */
 export function editableVoice(bar: model.Bar): model.Voice {
     let voice = bar.voices[0];
     if (!voice) {
         voice = new model.Voice();
         bar.addVoice(voice);
     }
-    if (voice.beats.every(beat => beat.isEmpty)) {
-        const rests = fillWithRests(0, barTicks(bar.masterBar)) ?? [];
-        replaceBeats(voice, 0, voice.beats.length, rests.map(rest => createRest(rest)));
+    if (isBlank(voice)) {
+        replaceBeats(voice, 0, voice.beats.length, []);
+        fillEnd(voice);
     }
     return voice;
+}
+
+/** Füllt den Takt hinter der letzten Eingabe mit offener Zeit auf. */
+function fillEnd(voice: model.Voice): boolean {
+    const end = voice.beats.findLastIndex(beat => !beat.isEmpty) + 1;
+    const start = startTicks(voice.beats, end);
+    const rests = fillWithRests(start, barTicks(voice.bar.masterBar) - start);
+    if (!rests) {
+        return false;
+    }
+    replaceBeats(voice, end, voice.beats.length - end, createGap(rests, true));
+    return true;
+}
+
+/** Nach einer Änderung: Lücken zwischen Eingaben sind sichtbare Pausen, ein leerer Takt zeigt seine ganze Pause. */
+export function settle(voice: model.Voice): void {
+    const last = voice.beats.findLastIndex(beat => !beat.isEmpty);
+    voice.beats.forEach((beat, index) => (beat.isEmpty &&= last >= 0 && index > last));
+}
+
+function editableVoices(score: model.Score): model.Voice[] {
+    return score.tracks
+        .map(track => track.staves[0])
+        .filter(staff => !!staff && staff.isStringed && !staff.isPercussion)
+        .flatMap(staff => staff!.bars.map(bar => bar.voices[0]))
+        .filter(voice => !!voice && voice.beats.some(beat => !beat.isEmpty)) as model.Voice[];
+}
+
+/** Nach dem Öffnen: Unvollständige Takte bekommen am Ende offene Zeit, damit man dort weiterschreiben kann. */
+export function openEnds(score: model.Score): void {
+    for (const voice of editableVoices(score)) {
+        const { masterBar } = voice.bar;
+        if (!masterBar.isAnacrusis && startTicks(voice.beats, voice.beats.length) < barTicks(masterBar) - 0.01) {
+            fillEnd(voice);
+        }
+    }
+}
+
+/** Vor dem Speichern: Offene Zeit steht nicht in der Datei, sonst würden daraus Pausen. */
+export function dropOpenEnds(score: model.Score): void {
+    for (const voice of editableVoices(score)) {
+        const end = voice.beats.findLastIndex(beat => !beat.isEmpty) + 1;
+        replaceBeats(voice, end, voice.beats.length - end, []);
+    }
 }
 
 export function replaceBeats(voice: model.Voice, start: number, count: number, beats: model.Beat[]): void {
@@ -131,8 +205,10 @@ export function setRhythm(
         return refuse('Dieser Notenwert passt hier nicht.');
     }
 
+    const isOpen = leavesOpen(beats[index + region.count - 1]!);
     applyRhythm(beat, rhythm, tuplet);
-    replaceBeats(voice, index + 1, region.count - 1, rests.map(rest => createRest(rest, tuplet)));
+    const gap = span ? rests.map(rest => createRest(rest, tuplet)) : createGap(rests, isOpen);
+    replaceBeats(voice, index + 1, region.count - 1, gap);
     return replacesNotes
         ? { ok: true, message: 'Die Note dahinter wurde ersetzt. Strg+Z macht das rückgängig.' }
         : DONE;
@@ -152,10 +228,13 @@ export function setFret(beat: model.Beat, string: number, fret: number): void {
     beat.addNote(note);
 }
 
+export const NOTHING_HERE = 'Hier steht nichts, was man löschen kann.';
+
+/** Entfernt eine Note. Im Akkord zählt die Saite, eine einzelne Note wird auf jeder Saite gefunden. */
 export function removeNote(beat: model.Beat, string: number): Result {
-    const note = beat.getNoteOnString(string);
+    const note = beat.getNoteOnString(string) ?? (beat.notes.length === 1 ? beat.notes[0] : undefined);
     if (!note) {
-        return refuse('Auf dieser Saite steht hier keine Note.');
+        return refuse('Auf dieser Saite steht keine Note. Geh mit ↑ oder ↓ auf die Note im Akkord.');
     }
     beat.removeNote(note);
     return DONE;
@@ -163,9 +242,21 @@ export function removeNote(beat: model.Beat, string: number): Result {
 
 /** Entfernt alle Noten eines Schlags, er bleibt als Pause stehen. */
 export function clearNotes(beat: model.Beat): void {
+    beat.deadSlapped = false;
     for (const note of [...beat.notes]) {
         beat.removeNote(note);
     }
+}
+
+/** Entfernt einen Schlag samt seiner Zeit, der Rest des Takts rückt auf. Triolen aus Pausen verschwinden ganz. */
+export function removeBeat(voice: model.Voice, index: number): Result {
+    const { beats } = voice;
+    const span = tupletSpans(beats)[index] ?? { start: index, end: index + 1 };
+    if (beats.slice(span.start, span.end).some(beat => beat.hasTuplet && !beat.isRest)) {
+        return refuse('Diese Pause gehört zu einer Triole. Mit T löst du die Triole auf.');
+    }
+    replaceBeats(voice, span.start, span.end - span.start, []);
+    return fillEnd(voice) ? DONE : refuse('Dieser Schlag lässt sich hier nicht entfernen.');
 }
 
 export type Effect =
