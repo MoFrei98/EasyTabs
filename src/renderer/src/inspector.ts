@@ -101,7 +101,7 @@ export class Inspector {
         element('inspector-track').append(
             labelled('Name', this.name),
             labelled('Kurzname', this.shortName),
-            labelled('Farbe', this.color),
+            labelled('Farbe', create('span', { className: 'blot', title: 'Farbe ändern' }, this.color)),
             create('h3', {}, 'Klang'),
             labelled('Instrument', this.sound),
             this.stringed
@@ -192,7 +192,7 @@ export class Inspector {
     }
 }
 
-function labelled(label: string, field: Field): HTMLElement {
+function labelled(label: string, field: HTMLElement): HTMLElement {
     return create('label', {}, create('span', {}, label), field);
 }
 

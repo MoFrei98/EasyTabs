@@ -12,8 +12,13 @@ import {
     synth,
     TabRhythmMode
 } from '@coderline/alphatab';
+import { create } from './dom';
+import { type BarCheck, checkBar } from './editor/bar-check';
 import type { Cursor, Mix, TabEditor } from './editor/editor';
+import { NOTE_VALUES } from './editor/note-values';
+import { createLimiter } from './limiter';
 import { type PageFormat, Pages } from './pages';
+import { createPreview } from './preview';
 
 /** Breite einer Seite, auf der die Noten in voller Größe stehen. */
 const FULL_WIDTH = 1000;
@@ -28,6 +33,17 @@ const PAGE_GAP = 16;
 const PAGE_PADDING = 40;
 const PAGE_BOTTOM = 52;
 
+/*
+ * alphaTab spielt sehr leise: Ganze Songs erreichen höchstens -15 dB, meist -20 dB unter Vollausschlag.
+ * Zusammen heben die beiden Werte das um 13 dB an. Was dabei zu laut würde, fängt der Limiter ab.
+ */
+/** Mehr als das Dreifache lässt alphaTab für alles zusammen nicht zu. */
+const MASTER_VOLUME = 3;
+const TRACK_BOOST = 1.5;
+
+/** So lange steht das Häkchen an einem Takt, der gerade voll geworden ist. */
+const FILLED_MS = 2500;
+
 /** Einstellungen, mit denen geladen, gerechnet und gespeichert wird. */
 export function createSettings(): Settings {
     const settings = new Settings();
@@ -35,13 +51,13 @@ export function createSettings(): Settings {
     settings.core.includeNoteBounds = true;
     settings.display.layoutMode = LayoutMode.Page;
     settings.display.staveProfile = StaveProfile.ScoreTab;
-    // Ohne Notenzeile stehen Balken und Triolenklammern an der Tabulatur.
-    settings.notation.rhythmMode = TabRhythmMode.Automatic;
     settings.display.padding = [PAGE_PADDING, PAGE_PADDING];
     printOnWhitePaper(settings.display.resources);
     settings.player.playerMode = PlayerMode.EnabledSynthesizer;
     settings.player.soundFont = new URL('soundfont/default.sf3', document.baseURI).toString();
     settings.player.enableUserInteraction = false;
+    // Doppelt so viel Vorrat wie üblich: So hört man es nicht, wenn der Rechner kurz mit anderem beschäftigt ist.
+    settings.player.bufferTimeInMilliseconds = 1000;
     // Beim Mitscrollen klebt die gespielte Zeile nicht direkt an der Kopfzeile.
     settings.player.scrollOffsetY = -30;
     return settings;
@@ -69,6 +85,8 @@ interface Elements {
     cursor: HTMLElement;
     cursorString: HTMLElement;
     selection: HTMLElement;
+    /** Hinter den Noten: welche Takte nicht aufgehen. */
+    checks: HTMLElement;
 }
 
 export interface PlayerState {
@@ -80,6 +98,17 @@ export interface PlayerState {
 export interface PlayerTime {
     current: number;
     total: number;
+}
+
+/** Zeigt als Noten, was im Takt fehlt oder zu viel ist. */
+function missingLabel({ state, notes }: BarCheck): HTMLElement | null {
+    if (state !== 'short' && state !== 'long') {
+        return null;
+    }
+    const symbols = notes.map(({ duration, isTriplet }) =>
+        create('b', { className: 'music' }, NOTE_VALUES[duration]!.glyph, ...(isTriplet ? [create('sup', {}, '3')] : []))
+    );
+    return create('span', {}, ...(state === 'short' ? ['fehlt', ...symbols] : [...symbols, 'zu viel']));
 }
 
 /** Zeichnet den Tab mit alphaTab und legt den Eingabecursor darüber. */
@@ -99,6 +128,8 @@ export class TabView {
     private playing = false;
     /** Die Wiedergabe kennt noch den alten Stand und muss vor dem Start neu geladen werden. */
     private midiOutdated = false;
+    /** Takte, die gerade voll geworden sind, mit dem Zeitpunkt. */
+    private readonly filled = new Map<number, { track: number; since: number }>();
     private playWhenLoaded = false;
     private readonly pages: Pages;
 
@@ -116,6 +147,7 @@ export class TabView {
         this.api.postRenderFinished.on(() => this.placeCursor(true));
         this.api.error.on(error => this.onError(error));
         this.api.playerReady.on(() => {
+            this.protectOutput();
             this.ready = true;
             this.reportPlayer();
         });
@@ -135,6 +167,7 @@ export class TabView {
             this.onTime({ current: currentTime, total: endTime })
         );
         this.api.playedBeatChanged.on(beat => this.playing && this.onPlayedBar(beat.voice.bar.index));
+        this.api.masterVolume = MASTER_VOLUME;
         this.api.scoreLoaded.on(() => this.applyMix());
         this.listenToMouse();
     }
@@ -144,14 +177,21 @@ export class TabView {
         this.editor = editor;
         this.midiOutdated = false;
         this.playWhenLoaded = false;
+        this.filled.clear();
         this.api.renderScore(editor.score, [editor.cursor.track]);
         this.elements.viewport.scrollTo({ top: 0 });
     }
 
-    /** Zeichnet nach einer Änderung neu, aber nur ab dem ersten geänderten Takt. */
-    update(firstChangedBar: number): void {
+    /**
+     * Zeichnet nach einer Änderung neu, aber nur ab dem ersten geänderten Takt.
+     * @param filledBars Takte, die gerade voll geworden sind. Sie bekommen kurz ein Häkchen.
+     */
+    update(firstChangedBar: number, filledBars: readonly number[] = []): void {
         if (!this.editor) {
             return;
+        }
+        for (const bar of filledBars) {
+            this.filled.set(bar, { track: this.editor.cursor.track, since: performance.now() });
         }
         this.midiOutdated = true;
         // Der Takt davor kann sich mitändern, etwa durch Bögen über den Taktstrich.
@@ -250,14 +290,17 @@ export class TabView {
     }
 
     setNotation(visible: boolean): void {
-        this.api.settings.display.staveProfile = visible ? StaveProfile.ScoreTab : StaveProfile.Tab;
+        const { display, notation } = this.api.settings;
+        display.staveProfile = visible ? StaveProfile.ScoreTab : StaveProfile.Tab;
+        // Ohne Notenzeile stehen Hälse, Balken und Triolenklammern an der Tabulatur, sonst sieht man keine Notenwerte.
+        notation.rhythmMode = visible ? TabRhythmMode.Automatic : TabRhythmMode.ShowWithBars;
         this.api.updateSettings();
         this.api.render();
     }
 
     /** Metronom an oder aus. Die Viertel im Ohr machen Triolen gut hörbar. */
     setMetronome(on: boolean): void {
-        this.api.metronomeVolume = on ? 1 : 0;
+        this.api.metronomeVolume = on ? TRACK_BOOST : 0;
     }
 
     setSpeed(factor: number): void {
@@ -282,11 +325,24 @@ export class TabView {
                 loaded.playbackInfo.volume = mix.volume;
                 this.midiOutdated = true;
             }
-            this.api.changeTrackVolume([loaded], loadedVolume > 0 ? mix.volume / loadedVolume : 1);
+            const change = loadedVolume > 0 ? mix.volume / loadedVolume : 1;
+            this.api.changeTrackVolume([loaded], change * TRACK_BOOST);
             this.api.changeTrackBalance([loaded], mix.balance);
             this.api.changeTrackMute([loaded], mix.isMute);
             this.api.changeTrackSolo([loaded], mix.isSolo);
         });
+    }
+
+    /**
+     * alphaTab schneidet zu laute Stellen hart ab. Dichte, schnelle Akkorde auf mehreren Spuren würden
+     * deshalb knacken und kratzen, also läuft der Ton vorher durch einen Limiter.
+     */
+    private protectOutput(): void {
+        const output = this.api.player?.output as synth.IWebAudioSynthOutput | undefined;
+        // alphaTab meldet sich nach jedem Laden bereit, der Limiter bleibt dabei derselbe.
+        if (output?.context && !output.destination) {
+            output.destination = createLimiter(output.context);
+        }
     }
 
     togglePlay(): void {
@@ -304,6 +360,14 @@ export class TabView {
         }
     }
 
+    /** Spielt gerade geschriebene Noten an, so wie sie im Song klingen. Stumme Spuren und die laufende Wiedergabe gehen vor. */
+    playNotes(notes: readonly model.Note[]): void {
+        const isMute = notes[0]?.beat.voice.bar.staff.track.playbackInfo.isMute ?? true;
+        if (this.ready && !this.playing && !isMute) {
+            this.api.player?.playOneTimeMidiFile(createPreview(notes, this.api.settings));
+        }
+    }
+
     private playFromCursor(): void {
         // Eine Markierung spielt ab ihrem Anfang, damit man neue Triolen sofort hört.
         const beat = this.editor?.selectedBeats[0];
@@ -317,6 +381,7 @@ export class TabView {
 
     placeCursor(scroll: boolean): void {
         this.drawSelection();
+        this.drawChecks();
         const { cursor, cursorString, viewport } = this.elements;
         const beat = this.editor?.isEditable ? this.editor.currentBeat : null;
         const bounds = beat ? this.tabBounds(beat) : null;
@@ -391,6 +456,58 @@ export class TabView {
                 return mark;
             })
         );
+    }
+
+    /** Zeigt an jedem Takt, der nicht aufgeht, was fehlt oder zu viel ist, und kurz ein Häkchen, wenn einer voll wird. */
+    private drawChecks(): void {
+        const { editor } = this;
+        const marks: HTMLElement[] = [];
+        const { display, notation } = this.api.settings;
+        this.elements.checks.style.fontSize = `${display.scale * 13}px`;
+        // Ohne Notenzeile stehen die Hälse unter der Tabulatur, die Schilder kommen dann erst darunter.
+        const hasStems = notation.rhythmMode !== TabRhythmMode.Automatic || !editor?.staff.showStandardNotation;
+        const gap = 4 + (hasStems ? notation.rhythmHeight * display.scale : 0);
+        for (const { bars } of (editor?.isEditable && this.api.boundsLookup?.staffSystems) || []) {
+            let lastMarked = -1;
+            for (const { index, bars: staves } of bars) {
+                const bounds = staves.find(({ staffId }) => staffId === 'tab');
+                const bar = editor!.staff.bars[index];
+                const check = bar && checkBar(bar);
+                const label = check && (check.state === 'full' ? this.filledLabel(index) : missingLabel(check));
+                if (!bounds || !label) {
+                    continue;
+                }
+                const { x, w } = bounds.realBounds;
+                const top = bounds.getLineY(0);
+                const mark = create('div', { className: check.state }, label);
+                mark.dataset['bar'] = `${index + 1}`;
+                const height = bounds.getLineY(editor!.stringCount - 1) - top;
+                mark.style.cssText = `left:${x}px;top:${top}px;width:${w}px;height:${height}px`;
+                label.style.top = `${height + gap}px`;
+                if (lastMarked === index - 1) {
+                    // Neben einem anderen Schild bleibt nur die Breite des Takts, sonst liegen beide übereinander.
+                    label.style.maxWidth = `${w - 5}px`;
+                }
+                lastMarked = index;
+                marks.push(mark);
+            }
+        }
+        this.elements.checks.replaceChildren(...marks);
+    }
+
+    /** Das Häkchen für einen Takt, der gerade erst voll geworden ist. Es blendet sich nach ein paar Sekunden selbst aus. */
+    private filledLabel(bar: number): HTMLElement | null {
+        const filled = this.filled.get(bar);
+        const age = filled ? performance.now() - filled.since : Infinity;
+        if (age >= FILLED_MS || filled?.track !== this.editor?.cursor.track) {
+            this.filled.delete(bar);
+            return null;
+        }
+        const label = create('span', {}, '✓');
+        // Beim Weiterschreiben entsteht das Häkchen neu und macht dort weiter, wo es war.
+        label.style.animation = `bar-filled ${FILLED_MS}ms ${-age}ms both`;
+        label.addEventListener('animationend', () => label.parentElement?.remove());
+        return label;
     }
 
     private listenToMouse(): void {

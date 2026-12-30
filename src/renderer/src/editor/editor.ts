@@ -1,7 +1,10 @@
 import { model, Settings } from '@coderline/alphatab';
+import { type BarCheck, checkBar } from './bar-check';
+import { type Clip, pasteClip } from './clipboard';
 import { TabDocument } from './document';
 import {
     clearNotes,
+    createGap,
     deleteBar,
     DONE,
     editableVoice,
@@ -12,6 +15,7 @@ import {
     refuse,
     removeBeat,
     removeNote,
+    replaceBeats,
     type Result,
     setDynamics,
     setFret,
@@ -21,8 +25,8 @@ import {
     toggleEffect,
     toggleEffects
 } from './operations';
-import { INPUT_DURATIONS, type Rhythm, TRIPLET, tupletSpans } from './rhythm';
-import { createTriplet, dissolveTuplet, dissolveTuplets, markTriplets, setRhythms, subdivide } from './triplets';
+import { barTicks, fillWithRests, INPUT_DURATIONS, type Rhythm, tupletSpans } from './rhythm';
+import { createTriplet, dissolveTuplet, dissolveTuplets, markTriplets, setRhythms } from './triplets';
 
 export interface Cursor {
     track: number;
@@ -38,12 +42,6 @@ export type BeatPosition = Pick<Cursor, 'bar' | 'beat'>;
 export interface Selection {
     start: BeatPosition;
     end: BeatPosition;
-}
-
-/** Wie die Zählzeit geteilt wird: straight oder triolisch, in welchem Notenwert. */
-export interface Subdivision {
-    duration: model.Duration;
-    triplet: boolean;
 }
 
 /** Shuffle: Gerade notierte Achtel oder Sechzehntel klingen triolisch. */
@@ -81,6 +79,8 @@ export interface EditorChange {
     /** Erster geänderter Takt, `null` bei reiner Cursorbewegung. */
     firstChangedBar: number | null;
     message: string | null;
+    /** Takte, die mit dieser Änderung voll geworden sind. */
+    filledBars: readonly number[];
 }
 
 /** So lange gilt eine zweite Ziffer als Teil desselben Bunds (1, 2 → 12). */
@@ -93,9 +93,14 @@ export const MAX_FRET = 24;
 export class TabEditor {
     readonly document: TabDocument<Cursor>;
     input: Rhythm = { duration: model.Duration.Eighth, dots: 0 };
-    tripletLock = false;
     onChange: (change: EditorChange) => void = () => {};
+    /** Noten, die man gerade eingetippt oder in Länge, Lautstärke oder Spieltechnik geändert hat und nun hören soll. */
+    onNotesWritten: (notes: readonly model.Note[]) => void = () => {};
+    /** Zuletzt kopierter Abschnitt. Er passt auch in andere Dateien. */
+    clip: Clip | null = null;
 
+    /** Ob neue Noten als Triolen entstehen. */
+    private tripletInput = false;
     private position: Cursor;
     /** Festes Ende der Markierung, das andere ist der Cursor. */
     private anchor: BeatPosition | null = null;
@@ -168,6 +173,12 @@ export class TabEditor {
         const beats = this.selectedBeats;
         const withNotes = beats.filter(beat => !beat.isRest);
         return beats.some(beat => beat.hasTuplet) && withNotes.every(beat => beat.hasTuplet);
+    }
+
+    /** Ob der Takt am Cursor aufgeht, `null` auf Spuren, die man nur ansehen kann. */
+    get barCheck(): BarCheck | null {
+        const bar = this.staff.bars[this.position.bar];
+        return this.isEditable && bar ? checkBar(bar) : null;
     }
 
     // --- Cursor ---------------------------------------------------------------------------
@@ -247,13 +258,16 @@ export class TabEditor {
         const window = last && this.beatAt(last.at)?.hasTuplet ? TUPLET_DIGIT_WINDOW_MS : DIGIT_WINDOW_MS;
         if (last && last.fret > 0 && combined <= MAX_FRET && time - last.time <= window) {
             this.lastDigit = null;
-            this.edit(
+            const entered = this.edit(
                 () => {
                     setFret(this.beatAt(last.at)!, last.at.string, combined);
                     return { ok: true };
                 },
                 { bar: last.at.bar, amend: true }
             );
+            if (entered) {
+                this.reportEntered(last.at);
+            }
             return;
         }
         this.enterFret(digit, time);
@@ -262,28 +276,58 @@ export class TabEditor {
     private enterFret(fret: number, time: number): void {
         const at = { ...this.position };
         const entered = this.edit(voice => {
-            this.prepareRest(voice);
+            const message = this.prepareRest(voice);
             const beat = voice.beats[at.beat]!;
+            if (beat.isRest) {
+                // Wie auf dem Notenblatt gilt eine Lautstärke, bis eine andere kommt.
+                setDynamics(beat, this.dynamicsBefore(at));
+            }
             setFret(beat, at.string, fret);
             if (beat.hasTuplet) {
                 // In Triolen springt der Cursor weiter, damit man die drei Bünde einfach durchtippen kann.
                 this.advance();
             }
-            return { ok: true };
+            return { ok: true, message };
         });
         this.lastDigit = entered ? { at, fret, time } : null;
+        if (entered) {
+            this.reportEntered(at);
+        }
     }
 
-    /** Gibt einer Pause vor der Eingabe den gewählten Notenwert, ohne vorhandene Noten zu verdrängen. */
-    private prepareRest(voice: model.Voice): void {
+    /** Lautstärke der letzten Note vor dieser Stelle, am Anfang der Spur `f`. */
+    private dynamicsBefore({ bar, beat }: BeatPosition): model.DynamicValue {
+        for (let index = bar; index >= 0; index--) {
+            const beats = this.staff.bars[index]!.voices[0]!.beats;
+            const last = beats.slice(0, index === bar ? beat : undefined).findLast(({ isRest }) => !isRest);
+            if (last) {
+                return last.dynamics;
+            }
+        }
+        return model.DynamicValue.F;
+    }
+
+    private reportEntered(at: Cursor): void {
+        const note = this.beatAt(at)?.notes.find(({ string }) => string === at.string);
+        if (note) {
+            this.onNotesWritten([note]);
+        }
+    }
+
+    /**
+     * Gibt einer Pause vor der Eingabe den gewählten Notenwert, ohne vorhandene Noten zu verdrängen.
+     * @returns Ein Hinweis, falls für eine Triole kein Platz ist und die Note deshalb gerade wird.
+     */
+    private prepareRest(voice: model.Voice): string | undefined {
         const { beat } = this.position;
         if (!voice.beats[beat]!.isRest || voice.beats[beat]!.hasTuplet) {
-            return;
+            return undefined;
         }
-        if (this.tripletLock && createTriplet(voice, beat, this.input.duration).ok) {
-            return;
+        if (this.tripletInput && createTriplet(voice, beat, this.input.duration).ok) {
+            return undefined;
         }
         setRhythm(voice, beat, this.input, { keepFollowingNotes: true });
+        return this.tripletInput ? 'Hier passt keine ganze Triole mit diesem Notenwert, die Note ist gerade.' : undefined;
     }
 
     /** Setzt eine Pause mit dem gewählten Notenwert und geht weiter. */
@@ -293,12 +337,17 @@ export class TabEditor {
             return;
         }
         this.edit(voice => {
-            const beat = voice.beats[this.position.beat]!;
-            clearNotes(beat);
-            if (!beat.hasTuplet) {
-                setRhythm(voice, this.position.beat, this.input, { keepFollowingNotes: true });
+            const index = this.position.beat;
+            const beat = voice.beats[index]!;
+            if (beat.isRest) {
+                this.prepareRest(voice);
+            } else {
+                clearNotes(beat);
+                if (!beat.hasTuplet) {
+                    setRhythm(voice, index, this.input, { keepFollowingNotes: true });
+                }
             }
-            beat.isEmpty = false;
+            voice.beats[index]!.isEmpty = false;
             this.advance();
             return { ok: true };
         });
@@ -352,6 +401,117 @@ export class TabEditor {
             },
             { bar: previous.bar }
         );
+    }
+
+    // --- Kopieren und Einfügen ------------------------------------------------------------
+
+    /** Kopiert die Markierung, ohne Markierung den ganzen Schlag am Cursor. */
+    copy(): void {
+        const copied = this.takeClip();
+        this.notify(null, copied ? `${copied} kopiert. Strg+V fügt direkt dahinter ein oder dort, wo du den Cursor hinsetzt.` : 'Hier steht nichts zum Kopieren.');
+    }
+
+    /** Wie Kopieren, danach bleiben an der Stelle Pausen. Ganz markierte Takte werden leer. */
+    cut(): void {
+        const { selection } = this;
+        if (this.isEditable && this.selectedBeats.every(beat => beat.isRest)) {
+            this.notify(null, 'Hier stehen keine Noten zum Ausschneiden.');
+            return;
+        }
+        const copied = this.takeClip();
+        const message = `${copied} ausgeschnitten. Strg+V fügt am Cursor ein.`;
+        if (!selection) {
+            this.edit(voice => {
+                clearNotes(voice.beats[this.position.beat]!);
+                return { ok: true, message };
+            });
+            return;
+        }
+        this.transact(barsOf(selection), () => {
+            for (const bar of barsOf(selection)) {
+                const voice = this.staff.bars[bar]!.voices[0]!;
+                const beats = this.selectedIn(selection, bar);
+                if (beats.length === voice.beats.length) {
+                    const empty = fillWithRests(0, barTicks(voice.bar.masterBar)) ?? [];
+                    replaceBeats(voice, 0, beats.length, createGap(empty, true));
+                } else {
+                    beats.forEach(clearNotes);
+                }
+            }
+            this.position = { ...this.position, ...selection.start };
+            return { ok: true, message };
+        });
+    }
+
+    /** Setzt das Kopierte ein. Der Cursor steht danach dahinter, so lässt sich ein Riff mehrmals anhängen. */
+    paste(): void {
+        const { clip } = this;
+        if (!clip) {
+            this.notify(null, 'Noch nichts kopiert. Markiere Noten und drück Strg+C.');
+            return;
+        }
+        const { bar, beat } = this.position;
+        const range = this.selection ?? { start: { bar, beat }, end: { bar, beat } };
+        const isOnOriginal = this.isOnOriginal(clip, range);
+        const bars: number[] = [];
+        this.transact(bars, () => {
+            const at = isOnOriginal ? this.placeBehind(clip) : range.start;
+            const result = pasteClip(this.score, this.position.track, at, clip, bars);
+            if (result.ok) {
+                this.position = { ...this.position, ...result.last };
+                this.advance();
+            }
+            return result;
+        });
+    }
+
+    /**
+     * Ob Markierung oder Cursor noch auf dem Kopierten stehen. Dort eingefügt würde sich nichts ändern,
+     * deshalb kommt es dann dahinter.
+     */
+    private isOnOriginal({ track, from, to, bars }: Clip, { start, end }: Selection): boolean {
+        const stored = this.document.storedBars(track, from.bar, to.bar);
+        const isUnchanged = track === this.position.track && bars.every((bar, index) => bar === stored[index]);
+        const isCursor = isSamePlace(start, end);
+        return (
+            isUnchanged &&
+            ((isSamePlace(start, from) && (isCursor || isSamePlace(end, to))) || (isCursor && isSamePlace(start, to)))
+        );
+    }
+
+    /** Die Stelle hinter dem Kopierten, am Ende des Tabs in einem neuen Takt. */
+    private placeBehind({ from, to }: Clip): BeatPosition {
+        // Mehrere Noten bringen ihre Triole ganz mit, eine einzelne geht auf den nächsten Platz darin.
+        const span = isSamePlace(from, to) ? null : tupletSpans(this.staff.bars[to.bar]!.voices[0]!.beats)[to.beat];
+        const next = this.following({ ...this.position, bar: to.bar, beat: span ? span.end - 1 : to.beat });
+        if (next) {
+            return next;
+        }
+        this.appendBar();
+        return { bar: this.position.bar, beat: this.position.beat };
+    }
+
+    /** @returns Was kopiert wurde, `null`, wenn dort nichts steht. */
+    private takeClip(): string | null {
+        const { bar, beat } = this.position;
+        const { start, end } = this.selection ?? { start: { bar, beat }, end: { bar, beat } };
+        const hasEntries = barsOf({ start, end }).some(index => {
+            const voice = this.staff.bars[index]?.voices[0];
+            return !!voice && !isBlank(voice) && this.selectedIn({ start, end }, index).some(({ isEmpty }) => !isEmpty);
+        });
+        if (!this.isEditable || !hasEntries) {
+            return null;
+        }
+        const { track } = this.position;
+        this.clip = {
+            score: this.document.remember(),
+            track,
+            from: start,
+            to: end,
+            bars: this.document.storedBars(track, start.bar, end.bar)
+        };
+        const notes = this.selectedBeats.filter(({ isRest }) => !isRest).length;
+        return notes === 0 ? 'Pause' : `${notes} ${notes === 1 ? 'Note' : 'Noten'}`;
     }
 
     private clearSelectedNotes(message?: string): void {
@@ -442,7 +602,9 @@ export class TabEditor {
             this.notify(null);
             return;
         }
-        this.edit(voice => setRhythm(voice, this.position.beat, rhythm, { keepFollowingNotes: false }));
+        if (this.edit(voice => setRhythm(voice, this.position.beat, rhythm, { keepFollowingNotes: false }))) {
+            this.onNotesWritten(this.currentBeat!.notes);
+        }
     }
 
     /**
@@ -451,7 +613,10 @@ export class TabEditor {
      */
     toggleTriplet(): void {
         if (this.selection) {
-            this.editSelection(this.isInTuplet ? dissolveTuplets : markTriplets);
+            const { isInTuplet } = this;
+            this.editSelection((voice, beats) =>
+                isInTuplet ? dissolveTuplets(voice, beats) : markTriplets(voice, beats)
+            );
             return;
         }
         this.edit(voice => {
@@ -467,58 +632,60 @@ export class TabEditor {
         });
     }
 
-    toggleTripletLock(): void {
-        this.tripletLock = !this.tripletLock;
-        this.lastDigit = null;
-        this.notify(null, this.tripletLock ? 'Fortlaufende Triolen an.' : 'Fortlaufende Triolen aus.');
-    }
-
-    // --- Unterteilung ---------------------------------------------------------------------
-
-    /** Unterteilung der Markierung, der Triole am Cursor oder sonst der nächsten Eingabe. */
-    get subdivision(): Subdivision {
+    /** Ob es triolisch ist: die markierten Noten, die Triole am Cursor oder sonst, was man als Nächstes schreibt. */
+    get triplets(): boolean {
         const beat = this.selection
             ? this.selectedBeats.find(({ isRest }) => !isRest)
-            : this.currentBeat?.hasTuplet
+            : this.currentBeat && isTriplet(this.currentBeat)
               ? this.currentBeat
               : null;
-        return beat
-            ? { duration: beat.duration, triplet: beat.tupletNumerator === TRIPLET.numerator }
-            : { duration: this.input.duration, triplet: this.tripletLock };
+        return beat ? isTriplet(beat) : this.tripletInput;
     }
 
     /**
-     * Stellt die Unterteilung ein. Sie gilt für die markierten Noten oder ab dem Cursor bis zum Taktende
-     * und für alles, was man danach schreibt. Straight schaltet auch einen Shuffle aus.
+     * Schaltet den Notenwert zwischen straight und triolisch um. Das gilt wie bei den Werten selbst
+     * für die markierten Noten oder die am Cursor und für alles, was man danach schreibt.
      */
-    setSubdivision({ duration, triplet }: Subdivision): void {
-        this.input = { duration, dots: 0 };
-        this.tripletLock = triplet;
+    setTriplets(triplets: boolean): void {
+        this.tripletInput = triplets;
         this.lastDigit = null;
-        const { selection } = this;
-        const from = this.position.beat;
-        const hasNotes = this.selectedBeats.concat(selection ? [] : this.beatsFrom(from)).some(beat => !beat.isRest);
-        const shuffled = triplet ? [] : this.feelBars().filter(bar => this.feelAt(bar) !== model.TripletFeel.NoTripletFeel);
-        const straighten = () =>
-            shuffled.forEach(bar => (this.score.masterBars[bar]!.tripletFeel = model.TripletFeel.NoTripletFeel));
-
-        if (hasNotes && selection) {
-            this.editSelection((voice, beats) => {
-                straighten();
-                return subdivide(voice, beats, duration, triplet);
-            });
-        } else if (hasNotes || shuffled.length > 0) {
-            this.edit(voice => {
-                straighten();
-                const result = hasNotes ? subdivide(voice, voice.beats.slice(from), duration, triplet) : DONE;
-                return result.ok && hasNotes
-                    ? { ok: true, message: 'Umgestellt ab dem Cursor bis zum Ende des Takts.' }
-                    : result;
-            });
+        const beats = this.selectedBeats;
+        if (this.selection) {
+            const concerned = triplets ? beats.filter(beat => !beat.isRest && !isTriplet(beat)) : beats.filter(isTriplet);
+            if (concerned.length === 0) {
+                this.notify(null);
+            } else if (triplets) {
+                this.editSelection(markTriplets);
+            } else {
+                this.editSelection((voice, marked) =>
+                    dissolveTuplets(voice, marked.filter(isTriplet), { keepNotes: true })
+                );
+            }
+        } else if (triplets && beats.some(beat => !beat.isRest && !beat.hasTuplet)) {
+            this.edit(voice => createTriplet(voice, this.position.beat, this.input.duration));
+        } else if (!triplets && beats.some(isTriplet)) {
+            this.edit(voice => this.straightenAtCursor(voice));
         } else {
-            this.notify(null);
+            this.notify(null, triplets ? 'Triolisch: Neue Noten werden Triolen.' : 'Straight: Neue Noten sind gerade.');
         }
     }
+
+    /** Löst die Triole am Cursor auf. Er bleibt auf seiner Note oder dem ersten freien Platz dahinter. */
+    private straightenAtCursor(voice: model.Voice): Result {
+        const { beat } = this.position;
+        const span = tupletSpans(voice.beats)[beat];
+        if (!span) {
+            return DONE;
+        }
+        const written = voice.beats.slice(span.start, span.end).findLastIndex(({ isRest }) => !isRest) + 1;
+        const result = dissolveTuplet(voice, span, { keepNotes: true });
+        if (result.ok) {
+            this.position = { ...this.position, beat: Math.min(beat, span.start + written) };
+        }
+        return result;
+    }
+
+    // --- Shuffle --------------------------------------------------------------------------
 
     /** Der Shuffle am Cursor: 8 oder 16, `null` ohne. */
     get shuffle(): keyof typeof SHUFFLE | null {
@@ -553,10 +720,6 @@ export class TabEditor {
         return following.slice(0, change < 0 ? undefined : change).map(masterBar => masterBar.index);
     }
 
-    private beatsFrom(beat: number): model.Beat[] {
-        return this.staff.bars[this.position.bar]?.voices[0]?.beats.slice(beat) ?? [];
-    }
-
     // --- Spieltechniken, Takte, Stück -----------------------------------------------------
 
     toggleEffect(effect: Effect): void {
@@ -564,12 +727,15 @@ export class TabEditor {
             this.editSelection((_, __, notes) => toggleEffects(notes, effect));
             return;
         }
-        this.edit(voice => {
+        const changed = this.edit(voice => {
             const note = voice.beats[this.position.beat]!.getNoteOnString(this.position.string);
             return note
                 ? toggleEffect(note, effect)
                 : { ok: false, message: 'Setze den Cursor zuerst auf eine Note.' };
         });
+        if (changed) {
+            this.reportEntered(this.position);
+        }
     }
 
     setDynamics(dynamics: model.DynamicValue): void {
@@ -580,7 +746,7 @@ export class TabEditor {
             });
             return;
         }
-        this.edit(voice => {
+        const changed = this.edit(voice => {
             const beat = voice.beats[this.position.beat]!;
             if (beat.isRest) {
                 return refuse('Setze den Cursor zuerst auf eine Note.');
@@ -588,6 +754,9 @@ export class TabEditor {
             setDynamics(beat, dynamics);
             return DONE;
         });
+        if (changed) {
+            this.onNotesWritten(this.currentBeat!.notes);
+        }
     }
 
     /** Wiederholung ab dem Takt am Cursor oder ab dem ersten markierten Takt. */
@@ -748,6 +917,7 @@ export class TabEditor {
             this.anchor = before.anchor;
             this.document.rollback();
         };
+        const alreadyFull = new Set(this.staff.bars.filter(bar => checkBar(bar).state === 'full'));
         // Eine Änderung hebt die Markierung auf, außer sie setzt selbst eine neue.
         this.anchor = null;
         let result: Result;
@@ -769,9 +939,13 @@ export class TabEditor {
                 settle(voice);
             }
         }
+        const filledBars = [...new Set(bars)].filter(index => {
+            const bar = this.staff.bars[index];
+            return !!bar && !alreadyFull.has(bar) && !bar.masterBar.isAnacrusis && checkBar(bar).state === 'full';
+        });
         this.document.commit(before.position, new Set(bars), amend);
         this.position = this.clamp(this.position);
-        this.notify(Math.min(...bars), result.message ?? null);
+        this.notify(Math.min(...bars), result.message ?? null, filledBars);
         return true;
     }
 
@@ -829,8 +1003,8 @@ export class TabEditor {
         };
     }
 
-    private notify(firstChangedBar: number | null, message: string | null = null): void {
-        this.onChange({ firstChangedBar, message });
+    private notify(firstChangedBar: number | null, message: string | null = null, filledBars: readonly number[] = []): void {
+        this.onChange({ firstChangedBar, message, filledBars });
     }
 }
 
@@ -839,8 +1013,17 @@ export function isEditableTrack(track: model.Track): boolean {
     return !!staff && staff.isStringed && !staff.isPercussion;
 }
 
+/** Drei in der Zeit von zweien, auch als Sextole geschrieben. Quintolen und andere Gruppen zählen nicht. */
+function isTriplet({ tupletNumerator, tupletDenominator }: model.Beat): boolean {
+    return tupletNumerator * 2 === tupletDenominator * 3;
+}
+
 function barsOf({ start, end }: Selection): number[] {
     return Array.from({ length: end.bar - start.bar + 1 }, (_, i) => start.bar + i);
+}
+
+function isSamePlace(a: BeatPosition, b: BeatPosition): boolean {
+    return a.bar === b.bar && a.beat === b.beat;
 }
 
 function limit(value: number, min: number, max: number): number {

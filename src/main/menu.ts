@@ -1,7 +1,13 @@
-import { Menu, type MenuItemConstructorOptions } from 'electron';
-import type { MenuCommand } from '../shared/ipc';
+import { BrowserWindow, Menu, type MenuItemConstructorOptions } from 'electron';
+import type { MenuCommand, RecentFile } from '../shared/ipc';
 
-export function buildMenu(send: (command: MenuCommand) => void): Menu {
+export interface RecentMenu {
+    files: readonly RecentFile[];
+    open: (path: string) => void;
+    clear: () => void;
+}
+
+export function buildMenu(send: (command: MenuCommand) => void, recent: RecentMenu): Menu {
     const item = (label: string, command: MenuCommand, accelerator?: string): MenuItemConstructorOptions => ({
         label,
         accelerator,
@@ -13,12 +19,24 @@ export function buildMenu(send: (command: MenuCommand) => void): Menu {
         registerAccelerator: false
     });
 
+    // In Textfeldern wirkt der Befehl des Browsers, auf dem Blatt der des Editors.
+    const clipboard = (label: string, command: 'cut' | 'copy' | 'paste', accelerator: string): MenuItemConstructorOptions => ({
+        ...hint(label, command, accelerator),
+        click: (_item, window) => {
+            if (window instanceof BrowserWindow) {
+                window.webContents[command]();
+            }
+            send(command);
+        }
+    });
+
     return Menu.buildFromTemplate([
         {
             label: '&Datei',
             submenu: [
                 item('Neu …', 'new', 'CmdOrCtrl+N'),
                 item('Öffnen …', 'open', 'CmdOrCtrl+O'),
+                { label: 'Zuletzt geöffnet', submenu: recentItems(recent, item) },
                 { type: 'separator' },
                 item('Speichern', 'save', 'CmdOrCtrl+S'),
                 item('Speichern unter …', 'save-as', 'CmdOrCtrl+Shift+S'),
@@ -32,6 +50,10 @@ export function buildMenu(send: (command: MenuCommand) => void): Menu {
                 item('Rückgängig', 'undo', 'CmdOrCtrl+Z'),
                 item('Wiederholen', 'redo', 'CmdOrCtrl+Y'),
                 { type: 'separator' },
+                clipboard('Ausschneiden', 'cut', 'CmdOrCtrl+X'),
+                clipboard('Kopieren', 'copy', 'CmdOrCtrl+C'),
+                clipboard('Einfügen', 'paste', 'CmdOrCtrl+V'),
+                { type: 'separator' },
                 hint('Alles markieren', 'select-all', 'CmdOrCtrl+A')
             ]
         },
@@ -42,31 +64,8 @@ export function buildMenu(send: (command: MenuCommand) => void): Menu {
                 item('Takt löschen', 'delete-bar', 'CmdOrCtrl+Delete'),
                 { type: 'separator' },
                 {
-                    label: 'Unterteilung',
-                    submenu: [
-                        {
-                            label: 'Straight',
-                            submenu: [
-                                item('Viertel', 'straight-4'),
-                                item('Achtel', 'straight-8'),
-                                item('16tel', 'straight-16'),
-                                item('32tel', 'straight-32')
-                            ]
-                        },
-                        {
-                            label: 'Triolisch',
-                            submenu: [
-                                item('Vierteltriolen', 'triplets-4'),
-                                item('Achteltriolen', 'triplets-8'),
-                                item('16tel-Triolen', 'triplets-16'),
-                                { type: 'separator' },
-                                item('Shuffle: Achtel', 'shuffle-8'),
-                                item('Shuffle: 16tel', 'shuffle-16'),
-                                { type: 'separator' },
-                                hint('Einzelne Triole setzen / auflösen', 'triplet', 'T')
-                            ]
-                        }
-                    ]
+                    label: 'Shuffle',
+                    submenu: [item('Achtel', 'shuffle-8'), item('16tel', 'shuffle-16')]
                 },
                 { type: 'separator' },
                 item('Wiederholung ab hier', 'repeat-start'),
@@ -76,6 +75,9 @@ export function buildMenu(send: (command: MenuCommand) => void): Menu {
         {
             label: '&Note',
             submenu: [
+                hint('Straight / Triolisch umschalten', 'toggle-triplets', 'Shift+T'),
+                hint('Einzelne Triole setzen / auflösen', 'triplet', 'T'),
+                { type: 'separator' },
                 hint('Pause setzen', 'rest', 'R'),
                 hint('Note oder Pause löschen', 'delete', 'Delete')
             ]
@@ -106,4 +108,27 @@ export function buildMenu(send: (command: MenuCommand) => void): Menu {
         },
         { label: '&Hilfe', submenu: [item('Tastenkürzel', 'help', 'F1')] }
     ]);
+}
+
+function recentItems(
+    { files, open, clear }: RecentMenu,
+    item: (label: string, command: MenuCommand, accelerator?: string) => MenuItemConstructorOptions
+): MenuItemConstructorOptions[] {
+    const entries: MenuItemConstructorOptions[] = files.map(({ path, name, folder }) => ({
+        // Ein einzelnes & würde im Menü den nächsten Buchstaben unterstreichen.
+        label: `${name}  –  ${shorten(folder)}`.replaceAll('&', '&&'),
+        click: () => open(path)
+    }));
+    return [
+        ...(entries.length > 0 ? entries : [{ label: 'Noch keine Dateien', enabled: false }]),
+        { type: 'separator' },
+        item('Als Liste zeigen', 'show-recent', 'CmdOrCtrl+Shift+O'),
+        { label: 'Liste leeren', enabled: entries.length > 0, click: clear }
+    ];
+}
+
+/** Lange Ordner auf ihr Ende kürzen, dort stehen Band und Song. */
+function shorten(folder: string): string {
+    const parts = folder.split(/[\\/]/);
+    return parts.length > 4 ? ['…', ...parts.slice(-2)].join('\\') : folder;
 }

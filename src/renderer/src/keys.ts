@@ -32,6 +32,8 @@ export const HELP: readonly (readonly [title: string, entries: readonly HelpEntr
             ['0 – 9', 'Bund eingeben, zwei Ziffern schnell hintereinander für 10 bis 24'],
             ['Enter', 'Eingabe abschließen und zur nächsten Note'],
             ['+ / −', 'Notenwert länger / kürzer'],
+            ['Umschalt + T', 'Straight / Triolisch umschalten, für markierte Noten und alles, was man danach schreibt'],
+            ['T', 'Nur markierte Noten zu Triolen machen, ohne Markierung eine Triole am Cursor. Nochmal T: auflösen'],
             ['. (Punkt)', 'Punktierung ein/aus'],
             ['R', 'Pause setzen und weitergehen'],
             ['Strg + Z / Y', 'Rückgängig / Wiederholen']
@@ -42,7 +44,7 @@ export const HELP: readonly (readonly [title: string, entries: readonly HelpEntr
         [
             ['Entf', 'Note löschen, es bleibt eine Pause. Nochmal Entf: Die Pause verschwindet, der Rest rückt auf'],
             ['Rücktaste', 'Letzte Eingabe vor dem Cursor zurücknehmen'],
-            ['Strg + Entf', 'Ganzen Takt löschen']
+            ['Strg + Entf', 'Ganzen Takt löschen. Strg + I fügt einen ein']
         ]
     ],
     [
@@ -56,17 +58,23 @@ export const HELP: readonly (readonly [title: string, entries: readonly HelpEntr
         ]
     ],
     [
-        'Takt und Unterteilung',
+        'Kopieren',
         [
-            ['Strg + I', 'Takt vor dem Cursor einfügen'],
-            ['Takt → Unterteilung', 'Straight oder triolisch, für markierte Noten oder ab dem Cursor'],
-            ['T', 'Nur markierte Noten zu Triolen machen, ohne Markierung eine Triole am Cursor. Nochmal T: auflösen'],
-            ['Umschalt + T', 'Zwischen straight und triolisch wechseln, nur für neue Noten']
+            ['Strg + C / X', 'Markierte Noten kopieren / ausschneiden, ohne Markierung die am Cursor'],
+            ['Strg + V', 'Direkt hinter dem Kopierten einfügen oder dort, wo der Cursor steht, auch mehrmals und in anderen Dateien. Ersetzt, was dort steht']
         ]
     ],
     [
         'Spieltechnik',
         EFFECTS.flatMap(({ key, description }) => (key ? [[key.toUpperCase(), description] as const] : []))
+    ],
+    [
+        'Dateien',
+        [
+            ['Strg + N / O', 'Neuer Tab / Datei öffnen'],
+            ['Strg + Umschalt + O', 'Zuletzt geöffnete Dateien zeigen'],
+            ['Strg + S', 'Speichern, mit Umschalt unter neuem Namen']
+        ]
     ],
     [
         'Anhören und ansehen',
@@ -85,7 +93,8 @@ export function handleEditorKey(editor: TabEditor, event: KeyboardEvent): boolea
         return false;
     }
     if (event.ctrlKey) {
-        switch (event.key) {
+        // Mit Feststelltaste kommen Großbuchstaben an.
+        switch (event.key.length === 1 ? event.key.toLowerCase() : event.key) {
             case 'ArrowLeft':
                 editor.moveBar(-1, event.shiftKey);
                 return true;
@@ -94,6 +103,15 @@ export function handleEditorKey(editor: TabEditor, event: KeyboardEvent): boolea
                 return true;
             case 'a':
                 editor.selectAll();
+                return true;
+            case 'c':
+                editor.copy();
+                return true;
+            case 'x':
+                editor.cut();
+                return true;
+            case 'v':
+                editor.paste();
                 return true;
             default:
                 return false;
@@ -134,7 +152,7 @@ export function handleEditorKey(editor: TabEditor, event: KeyboardEvent): boolea
             editor.toggleTriplet();
             return true;
         case 'T':
-            editor.toggleTripletLock();
+            editor.setTriplets(!editor.triplets);
             return true;
         case 'r':
         case 'R':

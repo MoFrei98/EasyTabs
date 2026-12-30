@@ -5,7 +5,7 @@ import type { OpenedFile, SavedFile } from '../shared/ipc';
 
 /**
  * Liest und schreibt Tab-Dateien. Geschrieben wird nur in Pfade, die der Benutzer
- * vorher in einem Dialog gewählt hat.
+ * in einem Dialog oder in der Liste der zuletzt geöffneten Dateien gewählt hat.
  */
 export class FileStore {
     private readonly allowed = new Set<string>();
@@ -30,9 +30,13 @@ export class FileStore {
         return fullPath;
     }
 
+    isAllowed(path: string): boolean {
+        return this.allowed.has(resolve(path));
+    }
+
     async save(path: string, bytes: Uint8Array): Promise<SavedFile> {
         const fullPath = resolve(path);
-        if (!this.allowed.has(fullPath)) {
+        if (!this.isAllowed(fullPath)) {
             throw new Error('Diese Datei wurde nicht über einen Dialog ausgewählt.');
         }
         const backupPath = this.foreign.has(fullPath) ? await backUp(fullPath) : null;

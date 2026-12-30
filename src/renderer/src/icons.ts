@@ -2,6 +2,7 @@
 const ICONS = {
     new: 'M4 1.5h5l3 3v10H4zM9 1.5v3h3',
     open: 'M1.5 13V3.5h4l1.5 2h6V7M1.5 13l2-6h11l-2 6z',
+    recent: 'M8 2a6 6 0 1 0 .01 0M8 4.5V8l2.5 2',
     save: 'M2.5 2.5h9l2 2v9h-11zM5 2.5v4h5v-4M4.5 13.5v-4h7v4',
     undo: 'M6 3 2.5 6.5 6 10M3 6.5h6.5a3.5 3.5 0 0 1 0 7H7',
     redo: 'M10 3l3.5 3.5L10 10M13 6.5H6.5a3.5 3.5 0 0 0 0 7H9',

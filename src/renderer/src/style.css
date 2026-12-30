@@ -401,6 +401,8 @@ input[type='checkbox'] {
 
 #palette .music {
     height: 32px;
+    /* Die Notenzeichen sind höher als der Knopf. Ohne das fingen sie Klicks auf die Knöpfe darüber ab. */
+    overflow: clip;
     font-size: 21px;
     line-height: 1;
 }
@@ -439,73 +441,49 @@ input[type='checkbox'] {
     margin: 0;
 }
 
-/* Unterpunkt von „Takt“: zugeklappt nur eine Zeile mit dem, was gerade gilt. */
-#subdivision {
+/* Straight | Triolisch: ein Schalter mit zwei Stellungen, er gilt für alle Werte darunter. */
+.switch {
     grid-column: 1 / -1;
-    margin-top: 3px;
-}
-
-#subdivision summary {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    padding: 3px 7px;
-    border: 1px solid rgb(235 205 134 / 30%);
-    border-radius: 5px;
-    color: var(--brass-light);
-    cursor: pointer;
-}
-
-#subdivision summary::after {
-    content: '▾';
-    order: 1;
-}
-
-#subdivision[open] summary::after {
-    content: '▴';
-}
-
-#subdivision summary:hover {
-    background: rgb(235 205 134 / 12%);
-}
-
-#subdivision-now {
-    order: 2;
-    width: 100%;
-    font-size: 14px;
-    line-height: 17px;
-    color: var(--on-wood-soft);
-}
-
-#subdivision [role='group'] {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 3px;
-    padding-top: 4px;
+    grid-template-columns: 1fr 1fr;
+    margin-bottom: 2px;
+    border: 1px solid rgb(235 205 134 / 30%);
+    border-radius: 6px;
 }
 
-#subdivision [role='group']::before {
-    content: attr(aria-label);
-    grid-column: 1 / -1;
-    font-size: 14px;
-    line-height: 17px;
-    color: var(--on-wood-soft);
+#palette .switch button {
+    height: 27px;
+    border-radius: 5px;
 }
 
-#palette #subdivision .music {
-    padding-top: 12px;
-}
-
-#triplets .music {
+/* Triolisch steht an jedem Wert die kleine 3, so sieht man, was man gleich schreibt. */
+.value {
     position: relative;
 }
 
-#triplets .music::after {
+.triplets .value::after {
     content: '3';
     position: absolute;
     top: 5px;
     margin-left: 1px;
     font: italic 600 13px/1 'Alegreya', serif;
+}
+
+#shuffle {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 2fr 1fr 1fr;
+    gap: 3px;
+    align-items: center;
+}
+
+#shuffle::before {
+    content: attr(aria-label);
+    padding-left: 7px;
+}
+
+#palette #shuffle .music {
+    padding-top: 12px;
 }
 
 .check {
@@ -622,11 +600,57 @@ input[type='checkbox'] {
 }
 
 .form input[type='color'] {
-    width: 74px;
-    height: 27px;
+    display: block;
+    width: 64px;
+    height: 44px;
     padding: 0;
     border: 0;
     background: none;
+    cursor: pointer;
+}
+
+/* Die Spurfarbe ist ein Tintenklecks auf dem Formular. */
+.blot {
+    position: relative;
+    display: block;
+    width: 64px;
+    height: 44px;
+    /* Hält auch sehr helle Farben auf dem Papier sichtbar. */
+    filter: drop-shadow(0 0 0.6px rgb(0 0 0 / 65%));
+}
+
+.form .blot input,
+.blot::after {
+    mask: url('./assets/scene/blot.svg') center / 100% 100% no-repeat;
+}
+
+.blot input::-webkit-color-swatch-wrapper {
+    padding: 0;
+}
+
+.blot input::-webkit-color-swatch {
+    border: 0;
+    border-radius: 0;
+}
+
+/* Am Rand sammelt sich die Tinte, oben links glänzt sie noch. */
+.blot::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background:
+        radial-gradient(7px 3px at 22px 15px, rgb(255 255 255 / 50%), transparent),
+        radial-gradient(22px 16px at 28px 22px, transparent 38%, rgb(0 0 0 / 22%) 60%, transparent 78%);
+    pointer-events: none;
+}
+
+.blot:hover {
+    rotate: -4deg;
+}
+
+.blot:has(:focus-visible) {
+    outline: 1px dashed var(--pen);
+    outline-offset: 2px;
 }
 
 .form summary {
@@ -707,7 +731,7 @@ input[type='checkbox'] {
 
 .desk {
     position: absolute;
-    inset: 62px 14px 0;
+    inset: 48px 14px 0;
     border: 9px solid #5d321c;
     border-color: #7d4a2b #532b17 #532b17 #6b3c22;
     border-bottom: 0;
@@ -727,20 +751,32 @@ input[type='checkbox'] {
     content: '';
     position: absolute;
     left: 50%;
-    top: -64px;
-    width: 390px;
-    height: 58px;
-    margin-left: -195px;
+    top: -52px;
+    width: 316px;
+    height: 47px;
+    margin-left: -158px;
     background: url('./assets/scene/crest.svg') center / 100% 100%;
 }
 
+/* Genau die Innenfläche des Pults: Beim Scrollen verschwinden die Blätter hinter dem Rahmen. */
 #viewport {
     position: relative;
     flex: 1;
     min-height: 0;
+    margin: 57px 23px 0;
     overflow: auto scroll;
-    padding: 78px 40px 34px;
+    padding: 9px 17px 34px;
     outline: none;
+}
+
+/* Schatten, den der Rahmen oben auf die Blätter wirft. */
+.stand::after {
+    content: '';
+    position: absolute;
+    inset: 57px 23px auto;
+    height: 9px;
+    background: linear-gradient(rgb(0 0 0 / 45%), transparent);
+    pointer-events: none;
 }
 
 #viewport::-webkit-scrollbar-track,
@@ -785,7 +821,12 @@ input[type='checkbox'] {
     }
 
     #viewport {
-        padding-inline: 18px;
+        margin-inline: 11px;
+        padding-inline: 7px;
+    }
+
+    .stand::after {
+        inset-inline: 11px;
     }
 }
 
@@ -830,6 +871,80 @@ input[type='checkbox'] {
     left: 0;
     top: 0;
     pointer-events: none;
+}
+
+/* Hinter den Noten, damit sie lesbar bleiben. */
+#bar-checks {
+    position: absolute;
+    left: 0;
+    top: 0;
+    pointer-events: none;
+}
+
+#bar-checks div {
+    position: absolute;
+}
+
+#bar-checks :is(.short, .long) {
+    background: rgb(196 42 28 / 9%);
+    box-shadow: 0 2px rgb(196 42 28 / 75%);
+}
+
+/* Maße in em, weil die Noten bei zwei Seiten nebeneinander kleiner sind. */
+#bar-checks span {
+    position: absolute;
+    right: 3px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 0.45em;
+    align-items: center;
+    width: max-content;
+    padding: 0 0.4em;
+    border-radius: 3px;
+    background: #b3281a;
+    color: #fff;
+    font: 700 1em/2em Alegreya, serif;
+    white-space: nowrap;
+}
+
+/* Die Notenzeichen stehen auf der Grundlinie, der Hals ragt weit darüber. */
+#bar-checks .music {
+    position: relative;
+    height: 1.37em;
+    font-size: 1.46em;
+    font-weight: 400;
+    line-height: 2.1em;
+}
+
+/* Die kleine 3 über einer Triolennote. */
+#bar-checks sup {
+    position: absolute;
+    top: 0;
+    right: -0.25em;
+    font: 700 0.53em/1 Alegreya, serif;
+}
+
+#bar-checks .full span {
+    background: #2f7a3d;
+    font-size: 1.3em;
+    line-height: 1.5em;
+}
+
+@keyframes bar-filled {
+    0% {
+        opacity: 0;
+        transform: scale(0.5);
+    }
+
+    8%,
+    80% {
+        opacity: 1;
+        transform: none;
+    }
+
+    100% {
+        opacity: 0;
+    }
 }
 
 #selection div {
@@ -982,6 +1097,11 @@ input[type='checkbox'] {
     white-space: nowrap;
 }
 
+#bar-check {
+    font-weight: 700;
+    color: #ff9c86;
+}
+
 #message {
     flex: 1;
     overflow: hidden;
@@ -991,6 +1111,80 @@ input[type='checkbox'] {
 
 .hint {
     color: var(--on-wood-soft);
+}
+
+/* --- Zuletzt geöffnet: ein Zettel unter dem Knopf -------------------------------------------------- */
+
+#recent {
+    position: fixed;
+    inset: auto;
+    width: 400px;
+    max-height: 72vh;
+    margin: 0;
+    padding: 16px 18px 12px;
+    border: 0;
+    overflow: hidden auto;
+    background: var(--form);
+    box-shadow:
+        0 0 0 1px rgb(0 0 0 / 25%),
+        0 10px 30px rgb(0 0 0 / 65%);
+    font: 13px/1.4 'Typewriter', 'Segoe UI', monospace;
+    color: var(--type);
+}
+
+#recent h2 {
+    margin: 0 0 6px;
+    padding-bottom: 4px;
+    border-bottom: 3px double var(--type);
+    font: 700 14px/20px 'Typewriter', monospace;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+#recent-list button {
+    display: block;
+    width: 100%;
+    height: auto;
+    padding: 4px 6px 5px;
+    border: 0;
+    border-bottom: 1px solid var(--rule);
+    border-radius: 0;
+    text-align: left;
+    color: inherit;
+}
+
+#recent-list :is(button:hover, button:focus) {
+    outline: none;
+    background: rgb(28 43 94 / 9%);
+}
+
+#recent-list span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.recent-name {
+    font: 20px/25px 'Handwriting', cursive;
+    color: var(--pen);
+}
+
+/* Bei Platzmangel soll das Ende des Pfads zu sehen sein, dort stehen Band und Song. */
+.recent-folder {
+    direction: rtl;
+    font-size: 11px;
+    line-height: 14px;
+}
+
+#recent-clear,
+#recent-clear:hover {
+    height: 26px;
+    margin-top: 8px;
+    border-color: transparent;
+    background: none;
+    text-decoration: underline;
+    color: var(--type);
 }
 
 /* --- Dialoge: noch ein Klemmbrett ---------------------------------------------------------------- */
