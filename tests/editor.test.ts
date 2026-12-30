@@ -1,3 +1,4 @@
+import { model } from '@coderline/alphatab';
 import { describe, expect, it } from 'vitest';
 import { TabEditor } from '../src/renderer/src/editor/editor';
 import { barTicks } from '../src/renderer/src/editor/rhythm';
@@ -84,6 +85,32 @@ describe('Notenwerte', () => {
         expect(describeBar(editor.score)).toBe('2:1 4:2 4:3');
     });
 
+    it('melden jede geschriebene oder geänderte Note zum Anhören, sonst nichts', () => {
+        const editor = newEditor();
+        const heard: string[] = [];
+        editor.onNotesWritten = notes => heard.push(notes.map(note => `${note.fret}/${note.string}`).join(' '));
+        typeFrets(editor, 5);
+        editor.moveRight();
+        editor.moveString(-1);
+        // Bei 12 klingt erst die 1, mit der zweiten Ziffer dann die 12.
+        typeFrets(editor, 12);
+        editor.delete();
+        editor.undo();
+        editor.moveTo({});
+        editor.toggleEffect('vibrato');
+        editor.setDynamics(model.DynamicValue.PP);
+        editor.setDuration(4);
+        editor.moveTo({ string: 1 });
+        // Auf dieser Saite steht nichts, was sich ändern ließe.
+        editor.toggleEffect('vibrato');
+        editor.enterRest();
+        // In Triolen springt der Cursor weiter, gemeint ist trotzdem die getippte Note.
+        editor.moveTo({ bar: 1, beat: 0, string: 6 });
+        editor.setTriplets(true);
+        typeFrets(editor, 7, 8);
+        expect(heard).toEqual(['5/6', '1/5', '12/5', '12/5', '12/5', '12/5', '7/6', '8/6']);
+    });
+
     it('halten den Takt bei beliebigen Eingaben immer genau voll', () => {
         let seed = 42;
         const random = (max: number) => (seed = (seed * 48271) % 2147483647) % max;
@@ -96,7 +123,7 @@ describe('Notenwerte', () => {
                 () => editor.setDuration(durations[random(6)]!),
                 () => editor.toggleDot(),
                 () => editor.toggleTriplet(),
-                () => editor.toggleTripletLock(),
+                () => editor.setTriplets(!editor.triplets),
                 () => editor.moveLeft(),
                 () => editor.moveRight(),
                 () => editor.moveBar(random(2) ? 1 : -1),
@@ -105,7 +132,7 @@ describe('Notenwerte', () => {
                 () => editor.delete(),
                 () => editor.deleteBack(),
                 () => editor.moveLeft(true),
-                () => editor.setSubdivision({ duration: durations[1 + random(4)]!, triplet: random(2) === 0 }),
+                () => editor.setTriplets(random(2) === 0),
                 () => editor.toggleShuffle(random(2) ? 8 : 16),
                 () => editor.undo(),
                 () => editor.redo(),

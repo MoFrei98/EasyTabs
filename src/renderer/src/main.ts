@@ -1,26 +1,19 @@
 import { model } from '@coderline/alphatab';
-import { type MenuCommand, type OpenedFile, type SavedFile, type SubdivisionCommand, SUBDIVISIONS } from '../../shared/ipc';
+import type { MenuCommand, OpenedFile, SavedFile } from '../../shared/ipc';
 import { create, element, pressed, show } from './dom';
 import { isEditableTrack, TabEditor } from './editor/editor';
 import { gpFileName, isCurrentFormat, readScore, writeScore } from './editor/files';
 import { createScore, type NewScoreOptions, TIME_SIGNATURES, TUNINGS } from './editor/new-score';
 import { hasEffect } from './editor/operations';
+import { NOTE_VALUES } from './editor/note-values';
 import { INPUT_DURATIONS } from './editor/rhythm';
 import { icon, type IconName } from './icons';
 import { Inspector } from './inspector';
 import { EFFECTS, handleEditorKey, HELP } from './keys';
+import { RecentPanel } from './recent';
 import { TrackPanel } from './tracks';
 import { createSettings, TabView } from './view';
 
-/** Zeichen aus der Notenschrift Bravura (SMuFL). */
-const DURATIONS: Record<number, { name: string; glyph: string }> = {
-    1: { name: 'Ganze', glyph: '\uE1D2' },
-    2: { name: 'Halbe', glyph: '\uE1D3' },
-    4: { name: 'Viertel', glyph: '\uE1D5' },
-    8: { name: 'Achtel', glyph: '\uE1D7' },
-    16: { name: '16tel', glyph: '\uE1D9' },
-    32: { name: '32tel', glyph: '\uE1DB' }
-};
 const DYNAMICS = [
     [model.DynamicValue.PPP, 'ppp', '\uE52A'],
     [model.DynamicValue.PP, 'pp', '\uE52B'],
@@ -51,7 +44,8 @@ const view = new TabView(
         score: element('score'),
         cursor: element('cursor'),
         cursorString: element('cursor-string'),
-        selection: element('selection')
+        selection: element('selection'),
+        checks: element('bar-checks')
     },
     localStorage.getItem('pages') === 'two'
 );
@@ -80,17 +74,25 @@ const trackPanel = new TrackPanel({
 // --- Anzeige ----------------------------------------------------------------------------------
 
 function showMessage(text: string | null): void {
-    element('message').textContent = text ?? '';
+    const message = element('message');
+    message.textContent = text ?? '';
+    // Kurz aufleuchten, sonst übersieht man die Zeile ganz unten.
+    message.getAnimations().forEach(animation => animation.cancel());
+    if (text) {
+        message.animate([{ background: 'rgb(235 205 134 / 30%)' }, { background: 'transparent' }], 1600);
+    }
 }
 
 function showError(action: string, error: unknown): void {
     console.error(action, error);
-    showMessage(`${action}: ${error instanceof Error ? error.message : String(error)}`);
+    const reason = error instanceof Error ? error.message : String(error);
+    // Fehler aus dem Hauptprozess kommen mit einem technischen Vorspann von Electron.
+    showMessage(`${action}: ${reason.replace(/^Error invoking remote method '[^']*': (Error: )?/, '')}`);
 }
 
 const durationButtons = INPUT_DURATIONS.map(duration => {
-    const { name, glyph } = DURATIONS[duration]!;
-    const button = addButton('durations', glyph, `${name} (+ / −)`, 'music');
+    const { name, glyph } = NOTE_VALUES[duration]!;
+    const button = addButton('durations', glyph, `${name} (+ / −)`, 'music value');
     button.addEventListener('click', () => editor.setDuration(duration));
     return { duration, button };
 });
@@ -101,19 +103,16 @@ const deleteButton = addButton('durations', '', 'Note oder Pause löschen (Entf)
 deleteButton.append(icon('delete'), 'Löschen');
 deleteButton.addEventListener('click', () => editor.delete());
 
-const SUBDIVISION_HINTS = {
-    straight: (name: string) => `Gerade ${name}`,
-    triplets: (name: string) => `${name} als Triolen: drei in der Zeit von zwei`,
-    shuffle: (name: string) => `Shuffle: ${name} gerade geschrieben, triolisch gespielt`
-};
-const subdivisionButtons = (Object.keys(SUBDIVISIONS) as (keyof typeof SUBDIVISIONS)[]).flatMap(kind =>
-    SUBDIVISIONS[kind].map(duration => {
-        const { name, glyph } = DURATIONS[duration]!;
-        const button = addButton(kind, glyph, SUBDIVISION_HINTS[kind](name), 'music');
-        button.dataset['command'] = `${kind}-${duration}`;
-        return { kind, duration, button };
-    })
-);
+const [straightButton, tripletsButton] = [element('straight'), element('triplets')];
+straightButton.addEventListener('click', () => editor.setTriplets(false));
+tripletsButton.addEventListener('click', () => editor.setTriplets(true));
+
+const shuffleButtons = ([8, 16] as const).map(duration => {
+    const { name, glyph } = NOTE_VALUES[duration]!;
+    const button = addButton('shuffle', glyph, `Shuffle: ${name} gerade geschrieben, triolisch gespielt`, 'music');
+    button.addEventListener('click', () => editor.toggleShuffle(duration));
+    return { duration, button };
+});
 
 const dynamicsButtons = DYNAMICS.map(([dynamics, name, glyph]) => {
     const button = addButton('dynamics', glyph, name, 'music');
@@ -141,7 +140,14 @@ function refreshControls(): void {
         pressed(button, duration === rhythm.duration);
     }
     pressed(dotButton, rhythm.dots > 0);
-    refreshSubdivision();
+    const { triplets, shuffle } = editor;
+    pressed(straightButton, !triplets);
+    pressed(tripletsButton, triplets);
+    element('durations').classList.toggle('triplets', triplets);
+    for (const { duration, button } of shuffleButtons) {
+        pressed(button, duration === shuffle);
+        button.disabled = !editor.isEditable;
+    }
     for (const { effect, button } of effectButtons) {
         pressed(button, selectedNotes.length > 0 && selectedNotes.every(note => hasEffect(note, effect)));
         button.disabled = selectedNotes.length === 0;
@@ -162,27 +168,11 @@ function refreshControls(): void {
     trackPanel.refresh();
 
     element('position').textContent = describePosition();
+    showBarCheck();
     window.easyTabs.setDocumentState({
         title: file?.name ?? (score.title || 'Unbenannt'),
         dirty: editor.document.isDirty
     });
-}
-
-/** Zeigt am Menüpunkt, was gerade gilt, auch wenn er zugeklappt ist. */
-function refreshSubdivision(): void {
-    const { subdivision, shuffle } = editor;
-    for (const { kind, duration, button } of subdivisionButtons) {
-        pressed(
-            button,
-            kind === 'shuffle'
-                ? duration === shuffle
-                : duration === subdivision.duration && subdivision.triplet === (kind === 'triplets')
-        );
-        button.disabled = !editor.isEditable;
-    }
-    const value = subdivision.duration === 1 ? 'Ganze' : `1/${subdivision.duration}`;
-    element('subdivision-now').textContent =
-        `${subdivision.triplet ? 'Triolen' : 'Straight'} ${value}${shuffle ? ' · Shuffle' : ''}`;
 }
 
 function describePosition(): string {
@@ -198,22 +188,32 @@ function describePosition(): string {
     return `Takt ${cursor.bar + 1} von ${score.masterBars.length} · Schlag ${cursor.beat + 1} · Saite ${stringCount - cursor.string + 1}`;
 }
 
+/** Unten neben der Position in Worten, was im Takt am Cursor fehlt oder zu viel ist. */
+function showBarCheck(): void {
+    const { barCheck } = editor;
+    const isWrong = barCheck?.state === 'short' || barCheck?.state === 'long';
+    element('bar-check').textContent = isWrong ? `Takt ${editor.cursor.bar + 1}: ${barCheck.text}` : '';
+}
+
 function showBar(bar: number): void {
     element('display-bar').textContent = `${bar + 1}/${editor.score.masterBars.length}`;
 }
 
 function showEditor(next: TabEditor, source: typeof file): void {
+    // Kopiertes bleibt beim Wechsel der Datei erhalten.
+    next.clip = (editor as TabEditor | undefined)?.clip ?? null;
     editor = next;
     file = source;
-    editor.onChange = ({ firstChangedBar, message }) => {
+    editor.onChange = ({ firstChangedBar, message, filledBars }) => {
         if (firstChangedBar === null) {
             view.placeCursor(true);
         } else {
-            view.update(firstChangedBar);
+            view.update(firstChangedBar, filledBars);
         }
         showMessage(message);
         refreshControls();
     };
+    editor.onNotesWritten = notes => view.playNotes(notes);
     view.show(editor);
     showMessage(null);
     refreshControls();
@@ -259,20 +259,26 @@ async function mayDiscard(): Promise<boolean> {
     return choice === 'discard' || (choice === 'save' && (await save(false)));
 }
 
-async function open(): Promise<void> {
+/** Öffnet, was `choose` liefert: aus dem Dialog oder aus der Liste der zuletzt geöffneten Dateien. */
+async function open(choose: () => Promise<OpenedFile | null>, name = 'Datei'): Promise<void> {
     if (!(await mayDiscard())) {
         return;
     }
     let opened: OpenedFile | null = null;
     try {
-        opened = await window.easyTabs.openFile();
+        opened = await choose();
         if (opened) {
             showEditor(new TabEditor(readScore(opened.name, opened.bytes, settings), settings), opened);
+            window.easyTabs.rememberFile(opened.path);
         }
     } catch (error) {
-        showError(`${opened?.name ?? 'Datei'} lässt sich nicht öffnen`, error);
+        showError(`${opened?.name ?? name} lässt sich nicht öffnen`, error);
     }
 }
+
+const openRecent = (path: string) =>
+    open(() => window.easyTabs.openRecent(path), path.split(/[\\/]/).at(-1));
+const recentPanel = new RecentPanel(path => void openRecent(path));
 
 function askForNewScore(): Promise<NewScoreOptions | null> {
     const form = newDialog.querySelector('form')!;
@@ -309,6 +315,8 @@ async function createNew(): Promise<void> {
     const options = await askForNewScore();
     if (options) {
         showEditor(new TabEditor(createScore(options), settings), null);
+        // Ohne Titel sieht der neue Tab genauso aus wie der leere vom Programmstart.
+        showMessage('Neuer Tab angelegt.');
     }
 }
 
@@ -316,19 +324,26 @@ async function createNew(): Promise<void> {
 
 const commands: Record<MenuCommand, () => void> = {
     new: () => void createNew(),
-    open: () => void open(),
+    open: () => void open(() => window.easyTabs.openFile()),
+    'show-recent': () => recentPanel.toggle(),
     save: () => void save(false),
     'save-as': () => void save(true),
     'save-and-close': () => void save(false).then(saved => saved && window.easyTabs.closeWindow()),
     undo: () => (typingIn(document.activeElement) ? document.execCommand('undo') : editor.undo()),
     redo: () => (typingIn(document.activeElement) ? document.execCommand('redo') : editor.redo()),
+    // In Textfeldern übernimmt das der Hauptprozess, siehe Menü.
+    cut: () => typingIn(document.activeElement) || editor.cut(),
+    copy: () => typingIn(document.activeElement) || editor.copy(),
+    paste: () => typingIn(document.activeElement) || editor.paste(),
     'select-all': () => editor.selectAll(),
     'insert-bar': () => editor.insertBar(),
     'delete-bar': () => editor.deleteBar(),
     'repeat-start': () => editor.toggleRepeatStart(),
     'repeat-end': () => editor.toggleRepeatEnd(),
     triplet: () => editor.toggleTriplet(),
-    ...subdivisionCommands(),
+    'toggle-triplets': () => editor.setTriplets(!editor.triplets),
+    'shuffle-8': () => editor.toggleShuffle(8),
+    'shuffle-16': () => editor.toggleShuffle(16),
     rest: () => editor.enterRest(),
     delete: () => editor.delete(),
     'play-pause': () => view.togglePlay(),
@@ -344,18 +359,6 @@ const commands: Record<MenuCommand, () => void> = {
     'toggle-tracks': () => togglePanel('tracks'),
     help: () => helpDialog.showModal()
 };
-
-function subdivisionCommands(): Record<SubdivisionCommand, () => void> {
-    return Object.fromEntries(
-        subdivisionButtons.map(({ kind, duration }) => [
-            `${kind}-${duration}`,
-            () =>
-                kind === 'shuffle'
-                    ? editor.toggleShuffle(duration as 8 | 16)
-                    : editor.setSubdivision({ duration, triplet: kind === 'triplets' })
-        ])
-    ) as Record<SubdivisionCommand, () => void>;
-}
 
 function showTwoPages(on: boolean): void {
     localStorage.setItem('pages', on ? 'two' : 'one');
@@ -391,6 +394,11 @@ function run(command: MenuCommand): void {
 }
 
 window.easyTabs.onMenuCommand(run);
+window.easyTabs.onOpenRecent(path => {
+    if (!newDialog.open && !helpDialog.open) {
+        void openRecent(path);
+    }
+});
 
 for (const bar of [document.querySelector('.topbar')!, element('palette')]) {
     bar.addEventListener('click', event => {
@@ -405,18 +413,6 @@ for (const bar of [document.querySelector('.topbar')!, element('palette')]) {
     });
 }
 
-// Die Unterteilung bleibt so auf- oder zugeklappt, wie man sie verlassen hat.
-const subdivisionPanel = element<HTMLDetailsElement>('subdivision');
-subdivisionPanel.open = localStorage.getItem('subdivision') === 'open';
-subdivisionPanel.addEventListener('toggle', () =>
-    localStorage.setItem('subdivision', subdivisionPanel.open ? 'open' : 'closed')
-);
-subdivisionPanel.querySelector('summary')!.addEventListener('click', event => {
-    if (event.detail > 0) {
-        viewport.focus();
-    }
-});
-
 // Nach einem Mausklick im Mixer soll die Leertaste abspielen und nicht den Knopf noch einmal drücken.
 element('tracks').addEventListener('click', event => {
     if (event.detail > 0) {
@@ -425,7 +421,7 @@ element('tracks').addEventListener('click', event => {
 });
 
 document.addEventListener('keydown', event => {
-    if (newDialog.open || helpDialog.open) {
+    if (newDialog.open || helpDialog.open || recentPanel.isOpen) {
         return;
     }
     if (typingIn(event.target)) {
@@ -518,6 +514,8 @@ newDialog
 newDialog
     .querySelector('select[name="time"]')!
     .append(...TIME_SIGNATURES.map(time => new Option(time, time)));
+// Kein Absende-Knopf, sonst würde Enter im Formular abbrechen statt anlegen.
+element('new-cancel').addEventListener('click', () => newDialog.close());
 element('help-list').append(
     ...HELP.map(([title, entries]) =>
         create(

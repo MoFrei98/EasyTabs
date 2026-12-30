@@ -48,6 +48,19 @@ export class TabDocument<TCursor> {
         return this.history[this.position]!;
     }
 
+    /** Merkt sich den jetzigen Stand. Jeder Aufruf des Ergebnisses liefert davon einen eigenen Abzug. */
+    remember(): () => model.Score {
+        const { snapshot } = this.current;
+        return () => this.restore(snapshot);
+    }
+
+    /** Die gespeicherten Takte einer Spur. Ein unveränderter Takt bleibt über alle Schritte hinweg dasselbe Objekt. */
+    storedBars(track: number, from: number, to: number): readonly unknown[] {
+        const tracks = (this.current.snapshot.get('tracks') ?? []) as Snapshot[];
+        const staff = ((tracks[track]?.get('staves') ?? []) as Snapshot[])[0];
+        return ((staff?.get('bars') ?? []) as Snapshot[]).slice(from, to + 1);
+    }
+
     markSaved(): void {
         this.savedSnapshot = this.current.snapshot;
     }

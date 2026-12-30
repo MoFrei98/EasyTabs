@@ -1,15 +1,17 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol } from 'electron';
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { DiscardChoice, MenuCommand } from '../shared/ipc';
+import type { DiscardChoice, MenuCommand, OpenedFile, SavedFile } from '../shared/ipc';
 import { FileStore } from './files';
 import { buildMenu } from './menu';
+import { RecentFiles } from './recent';
 
 const RENDERER_ROOT = join(__dirname, '../renderer');
 const GUITAR_PRO = ['gp', 'gpx', 'gp5', 'gp4', 'gp3'];
 const TUX_GUITAR = ['tg'];
 
 const files = new FileStore();
+const recent = new RecentFiles(join(app.getPath('userData'), 'recent-files.json'));
 let mainWindow: BrowserWindow | null = null;
 let documentDirty = false;
 
@@ -32,6 +34,33 @@ function serveRenderer(): void {
 
 function send(command: MenuCommand): void {
     mainWindow?.webContents.send('menu:command', command);
+}
+
+function showMenu(): void {
+    Menu.setApplicationMenu(
+        buildMenu(send, {
+            files: recent.list(),
+            open: path => mainWindow?.webContents.send('menu:open-recent', path),
+            clear: () => recent.clear()
+        })
+    );
+}
+
+async function openRecent(path: string): Promise<OpenedFile> {
+    if (!recent.has(path)) {
+        throw new Error('Diese Datei steht nicht in der Liste.');
+    }
+    try {
+        return await files.open(path);
+    } catch (error) {
+        throw (error as NodeJS.ErrnoException).code === 'ENOENT' ? new Error(recent.reportMissing(path)) : error;
+    }
+}
+
+async function save(path: string, bytes: Uint8Array): Promise<SavedFile> {
+    const saved = await files.save(path, bytes);
+    recent.add(saved.path);
+    return saved;
 }
 
 async function askToDiscard(window: BrowserWindow): Promise<DiscardChoice> {
@@ -110,7 +139,7 @@ function registerIpc(): void {
         return canceled || !filePaths[0] ? null : files.open(filePaths[0]);
     });
 
-    ipcMain.handle('file:save', (_event, path: string, bytes: Uint8Array) => files.save(path, bytes));
+    ipcMain.handle('file:save', (_event, path: string, bytes: Uint8Array) => save(path, bytes));
 
     ipcMain.handle('file:save-as', async (_event, suggestedName: string, bytes: Uint8Array) => {
         if (!mainWindow) {
@@ -121,8 +150,17 @@ function registerIpc(): void {
             defaultPath: suggestedName,
             filters: [{ name: 'Guitar Pro 7/8', extensions: ['gp'] }]
         });
-        return canceled || !filePath ? null : files.save(files.allow(filePath), bytes);
+        return canceled || !filePath ? null : save(files.allow(filePath), bytes);
     });
+
+    ipcMain.handle('recent:open', (_event, path: string) => openRecent(path));
+    ipcMain.handle('recent:list', () => recent.list());
+    ipcMain.on('recent:add', (_event, path: string) => {
+        if (files.isAllowed(path)) {
+            recent.add(path);
+        }
+    });
+    ipcMain.on('recent:clear', () => recent.clear());
 
     ipcMain.handle('document:confirm-discard', () => (mainWindow ? askToDiscard(mainWindow) : 'cancel'));
 
@@ -139,7 +177,8 @@ void app.whenReady().then(() => {
     nativeTheme.themeSource = 'dark';
     serveRenderer();
     registerIpc();
-    Menu.setApplicationMenu(buildMenu(send));
+    recent.onChange = showMenu;
+    showMenu();
     createWindow();
 });
 

@@ -1,5 +1,6 @@
 import type { model } from '@coderline/alphatab';
 import { create, element, pressed } from './dom';
+import { checkBar } from './editor/bar-check';
 import { type BeatPosition, isEditableTrack, type Mix, type TabEditor } from './editor/editor';
 import { icon } from './icons';
 
@@ -130,6 +131,7 @@ export class TrackPanel {
         current: { bar: number; range: TabEditor['selection'] } | null
     ): void {
         const bars = track.staves[0]?.bars ?? [];
+        const isEditable = isEditableTrack(track);
         const paint = prepare(canvas, bars.length);
         bars.forEach((bar, index) => {
             const hasNotes = bar.voices.some(voice => voice.beats.some(beat => !beat.isRest));
@@ -139,6 +141,13 @@ export class TrackPanel {
             if (range && index >= range.start.bar && index <= range.end.bar) {
                 paint.fillStyle = 'rgb(255 255 255 / 35%)';
                 paint.fillRect(index * CELL, 1, CELL - 1, ROW_HEIGHT - 2);
+            }
+            if (isEditable && ['short', 'long'].includes(checkBar(bar).state)) {
+                // Roter Strich: Dieser Takt geht nicht auf.
+                paint.fillStyle = '#1e110c';
+                paint.fillRect(index * CELL, ROW_HEIGHT - 6, CELL - 1, 5);
+                paint.fillStyle = '#ff5b45';
+                paint.fillRect(index * CELL, ROW_HEIGHT - 5, CELL - 1, 4);
             }
             if (index === current?.bar) {
                 paint.fillStyle = hasNotes ? '#1e110c' : '#ebcd86';

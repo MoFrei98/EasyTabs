@@ -56,7 +56,7 @@ describe('Triolen', () => {
 
     it('füllen im Dauermodus ganze Takte und legen neue an', () => {
         const editor = newEditor(4, 4, 1);
-        editor.toggleTripletLock();
+        editor.setTriplets(true);
         typeFrets(editor, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3, 4);
         expect(describeBar(editor.score, 0)).toBe(
             '8t:1 8t:2 8t:3 8t:4 8t:5 8t:6 8t:7 8t:8 8t:9 8t:1 8t:2 8t:3'

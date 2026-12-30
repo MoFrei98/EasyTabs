@@ -13,29 +13,34 @@ export interface SavedFile {
     backupPath: string | null;
 }
 
+export interface RecentFile {
+    path: string;
+    name: string;
+    folder: string;
+}
+
 export type DiscardChoice = 'save' | 'discard' | 'cancel';
-
-/** Unterteilungen mit ihrem Notenwert: gerade, als Triolen oder gerade notiert und triolisch gespielt. */
-export const SUBDIVISIONS = { straight: [4, 8, 16, 32], triplets: [4, 8, 16], shuffle: [8, 16] } as const;
-
-export type SubdivisionCommand = {
-    [Kind in keyof typeof SUBDIVISIONS]: `${Kind}-${(typeof SUBDIVISIONS)[Kind][number]}`;
-}[keyof typeof SUBDIVISIONS];
 
 export type MenuCommand =
     | 'new'
     | 'open'
+    | 'show-recent'
     | 'save'
     | 'save-as'
     | 'save-and-close'
     | 'undo'
     | 'redo'
+    | 'cut'
+    | 'copy'
+    | 'paste'
     | 'select-all'
     | 'insert-bar'
     | 'delete-bar'
     | 'repeat-start'
     | 'repeat-end'
-    | SubdivisionCommand
+    | 'shuffle-8'
+    | 'shuffle-16'
+    | 'toggle-triplets'
     | 'triplet'
     | 'rest'
     | 'delete'
@@ -51,6 +56,12 @@ export type MenuCommand =
 
 export interface EasyTabsBridge {
     openFile(): Promise<OpenedFile | null>;
+    /** Öffnet eine Datei aus der Liste der zuletzt geöffneten, ohne Dialog. */
+    openRecent(path: string): Promise<OpenedFile>;
+    recentFiles(): Promise<RecentFile[]>;
+    /** Meldet, dass eine Datei lesbar war und jetzt im Fenster steht. */
+    rememberFile(path: string): void;
+    clearRecentFiles(): void;
     /** Schreibt in eine Datei, die vorher über einen Dialog gewählt wurde. */
     saveFile(path: string, bytes: Uint8Array): Promise<SavedFile>;
     saveFileAs(suggestedName: string, bytes: Uint8Array): Promise<SavedFile | null>;
@@ -58,4 +69,5 @@ export interface EasyTabsBridge {
     setDocumentState(state: { title: string; dirty: boolean }): void;
     closeWindow(): void;
     onMenuCommand(listener: (command: MenuCommand) => void): void;
+    onOpenRecent(listener: (path: string) => void): void;
 }

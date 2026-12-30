@@ -19,6 +19,7 @@
                 <span class="gap"></span>
                 <button data-icon="new" data-command="new" title="Neuer Tab (Strg+N)"></button>
                 <button data-icon="open" data-command="open" title="Datei öffnen (Strg+O)"></button>
+                <button id="recent-button" data-icon="recent" popovertarget="recent" title="Zuletzt geöffnet (Strg+Umschalt+O)"></button>
                 <button data-icon="save" data-command="save" title="Speichern (Strg+S)"></button>
                 <span class="gap"></span>
                 <button data-icon="undo" data-command="undo" title="Rückgängig (Strg+Z)"></button>
@@ -53,18 +54,18 @@
 
         <div class="workspace">
             <aside id="palette" aria-label="Werkzeuge">
-                <section id="durations" aria-label="Notenwert"></section>
+                <section id="durations" aria-label="Notenwert">
+                    <div class="switch" role="group" aria-label="Straight oder triolisch">
+                        <button id="straight" title="Gerade Noten (Umschalt+T wechselt)">Straight</button>
+                        <button id="triplets" title="Triolen, drei Noten in der Zeit von zweien (Umschalt+T wechselt)">Triolisch</button>
+                    </div>
+                </section>
                 <section class="wide" aria-label="Takt">
                     <button id="repeat-start" data-command="repeat-start" class="music" title="Wiederholung ab hier">&#xE040;</button>
                     <button id="repeat-end" data-command="repeat-end" class="music" title="Wiederholung bis hier">&#xE041;</button>
                     <button data-command="insert-bar" title="Takt vor dem Cursor einfügen (Strg+I)">+ Takt</button>
                     <button data-command="delete-bar" title="Takt löschen (Strg+Entf)">− Takt</button>
-                    <details id="subdivision">
-                        <summary title="Wie der Takt geteilt wird. Gilt für markierte Noten, sonst ab dem Cursor bis zum Taktende.">Unterteilung<span id="subdivision-now"></span></summary>
-                        <div id="straight" role="group" aria-label="Straight"></div>
-                        <div id="triplets" role="group" aria-label="Triolisch"></div>
-                        <div id="shuffle" role="group" aria-label="Shuffle"></div>
-                    </details>
+                    <div id="shuffle" role="group" aria-label="Shuffle"></div>
                 </section>
                 <section id="dynamics" aria-label="Lautstärke"></section>
                 <section id="effects" aria-label="Spieltechnik"></section>
@@ -78,6 +79,7 @@
                 <main id="viewport" tabindex="0" aria-label="Tabulatur">
                     <div id="sheet">
                         <div id="pages" aria-hidden="true"></div>
+                        <div id="bar-checks" aria-hidden="true"></div>
                         <div id="score"></div>
                         <div id="selection" aria-hidden="true"></div>
                         <div id="cursor" hidden><div id="cursor-string"></div></div>
@@ -103,9 +105,17 @@
 
         <footer class="status">
             <span id="position"></span>
+            <span id="bar-check"></span>
             <span id="message" role="status"></span>
             <span class="hint">Über Noten ziehen = markieren · Ziffern = Bund · Entf = löschen · F1 = Hilfe</span>
         </footer>
+
+        <div id="recent" popover aria-label="Zuletzt geöffnet">
+            <h2>Zuletzt geöffnet</h2>
+            <div id="recent-list"></div>
+            <p id="recent-empty">Noch keine Dateien</p>
+            <button id="recent-clear" type="button">Liste leeren</button>
+        </div>
 
         <dialog id="new-dialog" class="clipboard">
             <form method="dialog" class="form">
@@ -115,7 +125,7 @@
                 <label><span>Taktart</span> <select name="time"></select></label>
                 <label><span>Tempo (Viertel pro Minute)</span> <input name="tempo" type="number" min="20" max="400" value="120" required /></label>
                 <div class="actions">
-                    <button value="cancel" formnovalidate>Abbrechen</button>
+                    <button id="new-cancel" type="button">Abbrechen</button>
                     <button value="create" class="primary">Anlegen</button>
                 </div>
             </form>

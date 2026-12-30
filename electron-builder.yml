@@ -10,6 +10,8 @@ files:
     - '!node_modules/**'
     # Lizenztexte der mitgelieferten Schriften
     - src/renderer/src/assets/fonts/*.txt
+# Das Electron aus dem Projekt nehmen. Der eigene Download von electron-builder bleibt manchmal hängen.
+electronDist: node_modules/electron/dist
 electronLanguages: [de, en-US]
 # Unkomprimiert: größere Datei (rund 340 statt 110 MB), startet aber in 3 statt 6 Sekunden.
 compression: store

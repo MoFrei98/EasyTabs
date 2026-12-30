@@ -176,7 +176,11 @@ function paddingFor(beats: readonly model.Beat[]): Rhythm[] | null {
 }
 
 /** Löst alle Triolen auf, zu denen einer der Schläge gehört. */
-export function dissolveTuplets(voice: model.Voice, selected: readonly model.Beat[]): Result {
+export function dissolveTuplets(
+    voice: model.Voice,
+    selected: readonly model.Beat[],
+    options?: { keepNotes: boolean }
+): Result {
     let message: string | undefined;
     for (const beat of selected) {
         // Ein Schlag kann beim Auflösen seiner Gruppe schon erledigt oder weggefallen sein.
@@ -184,7 +188,7 @@ export function dissolveTuplets(voice: model.Voice, selected: readonly model.Bea
         if (!span) {
             continue;
         }
-        const result = dissolveTuplet(voice, span);
+        const result = dissolveTuplet(voice, span, options);
         if (!result.ok) {
             return result;
         }
@@ -221,39 +225,6 @@ export function setRhythms(
         freed.set(block.at(-1)!, before - totalTicks(timed));
     }
     return absorbAll(voice, freed) ? DONE : refuse(NO_ROOM);
-}
-
-/**
- * Bringt die Schläge auf eine gemeinsame Unterteilung, straight oder triolisch, alle mit demselben Notenwert.
- * Pausen am Rand bleiben außen vor, angefangene Triolen werden mit Pausen vollständig.
- */
-export function subdivide(
-    voice: model.Voice,
-    selected: readonly model.Beat[],
-    duration: model.Duration,
-    triplet: boolean
-): Result {
-    const { beats } = voice;
-    const spans = tupletSpans(beats);
-    const notes = selected.filter(beat => !beat.isRest).map(beat => beats.indexOf(beat));
-    if (notes.length === 0) {
-        return refuse('Hier stehen keine Noten.');
-    }
-    const start = spans[notes[0]!]?.start ?? notes[0]!;
-    const end = spans[notes.at(-1)!]?.end ?? notes.at(-1)! + 1;
-    const region = beats.slice(start, end);
-    const kept = region.slice(0, region.findLastIndex(beat => !beat.isRest) + 1);
-
-    const before = totalTicks(region);
-    const rhythm: Rhythm = { duration, dots: 0 };
-    const timed = kept.filter(beat => !isGrace(beat));
-    timed.forEach(beat => applyRhythm(beat, rhythm, triplet ? TRIPLET : NO_TUPLET));
-    const missing = triplet ? (3 - (timed.length % 3)) % 3 : 0;
-    const changed = [...kept, ...Array.from({ length: missing }, () => createRest(rhythm, TRIPLET))];
-    replaceBeats(voice, start, region.length, changed);
-    return absorb(voice, start + changed.length, before - totalTicks(changed))
-        ? DONE
-        : refuse('Mit dieser Unterteilung passen die Noten nicht in den Takt. Wähle einen kürzeren Notenwert.');
 }
 
 // --- Einzelne Triole am Cursor -----------------------------------------------------------------
@@ -319,8 +290,9 @@ export function createTriplet(voice: model.Voice, index: number, duration: model
 /**
  * Macht aus einer Triole wieder normale Noten. Ist dahinter genug Pause frei, behalten alle ihren
  * geschriebenen Wert, sonst teilen sie sich die Zeit der Triole.
+ * @param options.keepNotes Lehnt ab, statt die letzte Note wegzulassen, wenn der Platz nicht reicht.
  */
-export function dissolveTuplet(voice: model.Voice, span: Span): Result {
+export function dissolveTuplet(voice: model.Voice, span: Span, options = { keepNotes: false }): Result {
     const { beats } = voice;
     const group = beats.slice(span.start, span.end);
     const first = group[0]!;
@@ -347,6 +319,11 @@ export function dissolveTuplet(voice: model.Voice, span: Span): Result {
     }
 
     const noteBeats = group.filter(beat => !beat.isRest);
+    if (options.keepNotes && noteBeats.length > pattern.length) {
+        return refuse(
+            'Straight passen die Noten nicht in den Takt. Markiere sie und wähle zuerst einen kürzeren Notenwert.'
+        );
+    }
     // Passt alles hinein, behalten auch Pausen ihren Platz. Sonst zählen nur die Noten.
     const sources = noteBeats.length > pattern.length ? noteBeats : keepOrder(group, pattern.length);
     const plain = pattern.map((rhythm, slot) => {

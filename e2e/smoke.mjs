@@ -28,7 +28,14 @@ async function settledBox(locator) {
 const packaged = process.argv[2];
 const app = await _electron.launch({
     executablePath: packaged ? resolve(packaged) : electronPath,
-    args: [...(packaged ? [] : ['.']), `--user-data-dir=${join(folder, 'profil')}`]
+    args: [
+        ...(packaged ? [] : ['.']),
+        `--user-data-dir=${join(folder, 'profil')}`,
+        // Ohne Ton, und auch hinter anderen Fenstern wird weitergezeichnet. Sonst hängen die Klicks.
+        '--mute-audio',
+        '--disable-backgrounding-occluded-windows',
+        '--disable-renderer-backgrounding'
+    ]
 });
 const problems = [];
 try {
@@ -58,6 +65,21 @@ try {
             state => document.getElementById('play').getAttribute('aria-pressed') === state, String(on), { timeout: 10_000 }
         );
 
+    // Jeder Knopf der Werkzeugleiste muss auf seiner ganzen Fläche treffen, auch neben den hohen Notenzeichen.
+    const missed = await page.locator('#palette button').evaluateAll(buttons =>
+        buttons.flatMap(button => {
+            const { left, right, top, bottom } = button.getBoundingClientRect();
+            const points = [];
+            for (let x = left + 2; x < right - 1; x += 4) {
+                for (let y = top + 2; y < bottom - 1; y += 4) {
+                    points.push(document.elementFromPoint(x, y)?.closest('button'));
+                }
+            }
+            return points.every(hit => hit === button) ? [] : [button.title];
+        })
+    );
+    assert.deepEqual(missed, []);
+
     await page.keyboard.press('t');
     for (const fret of ['5', '7', '8']) {
         await page.keyboard.press(fret);
@@ -70,10 +92,16 @@ try {
     await page.keyboard.type('12');
     await page.waitForTimeout(500);
     assert.match(await text('#position'), /Takt 1 von 4 · Schlag 7/);
+    // Zwei Achteltriolen füllen die Hälfte: Das steht unten in Worten und als Notenzeichen direkt am Takt.
+    assert.equal(await text('#bar-check'), 'Takt 1: fehlt noch Halbe');
+    const checks = () => page.locator('#bar-checks div').evaluateAll(all => all.map(d => `${d.dataset.bar} ${d.textContent}`));
+    assert.deepEqual(await checks(), ['1 fehlt\uE1D3']);
     await page.screenshot({ path: join(output, '1-triolen.png') });
 
+    // Ohne Notenzeile wandern Hälse und Triolenklammern an die Tabulatur, sonst sieht man keine Notenwerte.
     await page.locator('#notation').uncheck();
     await page.waitForTimeout(700);
+    assert.equal(await page.locator('#score svg text').allTextContents().then(all => all.filter(t => /^\uE883$/.test(t)).length), 2);
     await page.screenshot({ path: join(output, '2-nur-tabulatur.png') });
     await page.locator('#notation').check();
 
@@ -126,7 +154,7 @@ try {
     await page.mouse.click(box.x + box.width / 2, box.y + (box.height * 2.7) / 6.4);
     assert.match(await text('#position'), /Takt 2 von 4 · Schlag 1 · Saite 3/);
 
-    // Vier Achtel schreiben, die ersten drei mit der Maus markieren und unter Takt → Unterteilung triolisch machen.
+    // Vier Achtel schreiben, die ersten drei mit der Maus markieren und beim Notenwert auf Triolisch schalten.
     for (const fret of ['2', '4', '5', '9']) {
         await page.keyboard.press(fret);
         await page.keyboard.press('Enter');
@@ -143,10 +171,11 @@ try {
     await page.mouse.up();
     assert.equal(await text('#position'), 'Markiert: 3 Noten · Takt 2');
     assert.equal(await page.locator('#selection div').count(), 1);
-    assert.equal(await text('#subdivision-now'), 'Straight 1/8');
-    await page.locator('#subdivision summary').click();
-    await page.locator('[data-command="triplets-8"]').click();
-    await page.waitForFunction(() => document.getElementById('subdivision-now').textContent === 'Triolen 1/8');
+    const isPressed = selector => page.locator(selector).getAttribute('aria-pressed');
+    assert.deepEqual([await isPressed('#straight'), await isPressed('#triplets')], ['true', 'false']);
+    await page.locator('#triplets').click();
+    await page.waitForSelector('#triplets[aria-pressed="true"]');
+    assert.equal(await isPressed('#straight'), 'false');
     await settledBox(page.locator('#cursor'));
     assert.equal(await text('#position'), 'Markiert: 3 Noten · Takt 2');
     await page.screenshot({ path: join(output, '4-markiert.png') });
@@ -246,6 +275,169 @@ try {
     await page.waitForTimeout(300);
     assert.equal(await app.evaluate(() => globalThis.suggestedName), 'tux.gp');
 
+    // Zuletzt geöffnet: beide Dateien stehen auf dem Zettel und im Menü, ohne Dialog kommt man zurück.
+    const recentNames = () => page.locator('#recent-list .recent-name').allTextContents();
+    await page.locator('#recent-button').click();
+    await page.waitForSelector('#recent-list button:focus');
+    assert.deepEqual(await recentNames(), ['tux.tg', 'riff.gp']);
+    await page.screenshot({ path: join(output, '6-zuletzt.png') });
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#recent').isVisible(), false);
+    const recentMenu = action =>
+        app.evaluate(({ Menu }, wanted) => {
+            const items = Menu.getApplicationMenu().items[0].submenu.items.find(({ label }) => label === 'Zuletzt geöffnet');
+            const { items: entries } = items.submenu;
+            if (wanted) {
+                entries.find(({ label }) => label.startsWith(wanted)).click();
+            }
+            return entries.map(({ label }) => label);
+        }, action);
+    assert.match((await recentMenu())[0], /^tux\.tg {2}– {2}/);
+    await recentMenu('Als Liste zeigen');
+    await page.waitForSelector('#recent-list button:focus');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.getElementById('title').value === 'Triolen-Riff');
+    assert.equal(await page.locator('#recent').isVisible(), false);
+    assert.match((await recentMenu())[0], /^riff\.gp/);
+    // Eine gelöschte Datei verschwindet mit einer verständlichen Meldung.
+    await rm(tuxGuitar);
+    await recentMenu('tux.tg');
+    await page.waitForFunction(() => document.getElementById('message').textContent.includes('verschoben oder gelöscht'));
+    assert.match(await text('#message'), /^tux\.tg lässt sich nicht öffnen: Die Datei/);
+    assert.equal(await page.locator('#title').inputValue(), 'Triolen-Riff');
+    await page.locator('#recent-button').click();
+    await page.waitForSelector('#recent-list button:focus');
+    assert.deepEqual(await recentNames(), ['riff.gp']);
+    await page.locator('#recent-clear').click();
+    await page.waitForFunction(() => !document.getElementById('recent').matches(':popover-open'));
+    assert.equal((await recentMenu())[0], 'Noch keine Dateien');
+
+    // Neuer Tab: Enter im Titelfeld legt an, Abbrechen lässt alles, wie es war.
+    await page.locator('[data-command="new"]').click();
+    await page.locator('#new-dialog [name="title"]').fill('Verworfen');
+    await page.locator('#new-cancel').click();
+    assert.equal(await page.locator('#title').inputValue(), 'Triolen-Riff');
+    await page.locator('[data-command="new"]').click();
+    await page.locator('#new-dialog [name="title"]').fill('Neues Lied');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.getElementById('title').value === 'Neues Lied');
+    assert.equal(await text('#message'), 'Neuer Tab angelegt.');
+    assert.match(await text('#position'), /^Takt 1 von 4/);
+
+    // Kopieren und einfügen, bis der Takt voll ist, dann ausschneiden.
+    for (const fret of ['5', '7']) {
+        await page.keyboard.press(fret);
+        await page.keyboard.press('Enter');
+    }
+    await page.keyboard.press('Shift+ArrowLeft');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('Control+c');
+    await page.waitForFunction(() => document.getElementById('message').textContent.startsWith('2 Noten kopiert'));
+    for (let i = 0; i < 2; i++) {
+        await page.keyboard.press('Control+v');
+    }
+    await menu('Einfügen');
+    await page.waitForFunction(() => document.getElementById('position').textContent.startsWith('Takt 2 von 4'));
+    await settledBox(page.locator('#cursor'));
+    const riff = async () => (await fretsShown()).filter(fret => fret === '5' || fret === '7').join(' ');
+    assert.equal(await riff(), '5 7 5 7 5 7 5 7');
+    // Der Takt ist gerade voll geworden: Das Häkchen kommt einmal und geht von selbst wieder.
+    assert.deepEqual(await checks(), ['1 ✓']);
+    await page.screenshot({ path: join(output, '7-eingefuegt.png') });
+    await page.keyboard.press('Control+ArrowLeft');
+    assert.deepEqual(await checks(), ['1 ✓']);
+    assert.equal(await text('#bar-check'), '');
+    await page.waitForFunction(() => !document.querySelector('#bar-checks div'), undefined, { timeout: 5000 });
+    await page.keyboard.press('ArrowRight');
+    assert.deepEqual(await checks(), []);
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Control+Shift+ArrowRight');
+    await page.keyboard.press('Shift+ArrowLeft');
+    await page.keyboard.press('Control+x');
+    await page.waitForFunction(() => document.getElementById('message').textContent.startsWith('8 Noten ausgeschnitten'));
+    await settledBox(page.locator('#cursor'));
+    assert.equal(await riff(), '');
+    assert.equal(await text('#bar-check'), '');
+    assert.deepEqual(await checks(), []);
+
+    // Im Textfeld gehören die Tasten und das Menü dem Text. Abgefangen, damit die echte Zwischenablage egal ist.
+    await page.evaluate(() => {
+        window.clipboardEvents = [];
+        for (const type of ['copy', 'cut', 'paste']) {
+            document.addEventListener(type, event => {
+                window.clipboardEvents.push(`${type} ${event.target.id}`);
+                event.preventDefault();
+            }, true);
+        }
+    });
+    await page.locator('#title').focus();
+    await page.keyboard.press('Control+v');
+    await app.evaluate(({ BrowserWindow, Menu }) => {
+        const items = Menu.getApplicationMenu().items.flatMap(item => item.submenu?.items ?? []);
+        items.find(({ label }) => label === 'Einfügen').click(undefined, BrowserWindow.getAllWindows()[0]);
+    });
+    await page.waitForFunction(() => window.clipboardEvents.length >= 2);
+    assert.deepEqual(await page.evaluate(() => window.clipboardEvents), ['paste title', 'paste title']);
+    assert.equal(await riff(), '');
+    await page.locator('#viewport').focus();
+    await page.keyboard.press('Control+c');
+    assert.equal(await page.evaluate(() => window.clipboardEvents.length), 2);
+
+    // Jeder getippte Bund klingt sofort, auf einer stummen Spur nicht. Gemessen wird kurz vor dem Lautsprecher.
+    await page.addInitScript(() => {
+        const { connect } = AudioNode.prototype;
+        AudioNode.prototype.connect = function (target, ...rest) {
+            if (target instanceof AudioDestinationNode) {
+                window.meter = this.context.createAnalyser();
+                window.lastNode = this.constructor.name;
+                connect.call(this, window.meter);
+            }
+            return connect.call(this, target, ...rest);
+        };
+    });
+    await page.reload();
+    await page.waitForSelector('#play:not([disabled])', { timeout: 20_000 });
+    // Vor dem Lautsprecher sitzt der Limiter, sonst übersteuern dichte Akkorde.
+    assert.equal(await page.evaluate(() => window.lastNode), 'GainNode');
+    const loudestAfter = async key => {
+        await page.keyboard.press(key);
+        return page.evaluate(async () => {
+            const samples = new Float32Array(2048);
+            let peak = 0;
+            for (const end = performance.now() + 700; performance.now() < end; ) {
+                window.meter?.getFloatTimeDomainData(samples);
+                peak = Math.max(peak, ...samples.map(Math.abs));
+                await new Promise(done => setTimeout(done, 20));
+            }
+            return peak;
+        });
+    };
+    assert.ok((await loudestAfter('5')) > 0.02, 'Der getippte Bund ist nicht zu hören');
+    // Eine Viertel dauert bei 120 bpm eine halbe Sekunde, danach darf sie nur noch ausklingen.
+    await page.waitForTimeout(1500);
+    await page.locator('#durations button[title^="Viertel"]').click();
+    const lateLevel = await page.evaluate(async () => {
+        const samples = new Float32Array(2048);
+        const levels = [];
+        for (const start = performance.now(); performance.now() - start < 1500; ) {
+            window.meter.getFloatTimeDomainData(samples);
+            levels.push([performance.now() - start, Math.max(...samples.map(Math.abs))]);
+            await new Promise(done => setTimeout(done, 20));
+        }
+        const loudest = from => Math.max(...levels.filter(([time]) => time >= from).map(([, level]) => level));
+        return loudest(1250) / loudest(0);
+    });
+    assert.ok(lateLevel < 0.02, `Die Viertel klingt zu lange nach: ${lateLevel}`);
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(1500);
+    assert.ok((await loudestAfter('ArrowRight')) < 0.01, 'Eine Cursorbewegung ist zu hören');
+    await page.locator('#tracks button[aria-label*="tumm"]').first().click();
+    assert.ok((await loudestAfter('7')) < 0.01, 'Eine stumme Spur ist zu hören');
+
+    // Die Meldung oben ist gewollt und steht deshalb auch in der Konsole.
+    problems.splice(0, problems.length, ...problems.filter(text => !text.includes('verschoben oder gelöscht')));
     assert.deepEqual(problems, []);
     assert.ok(requests.some(url => url.endsWith('default.sf3')), 'Die Klänge wurden nicht geladen.');
     assert.deepEqual(requests.filter(url => !/^(app:\/\/easytabs\/|blob:|data:)/.test(url)), []);
