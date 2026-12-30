@@ -1,0 +1,31 @@
+{
+  "name": "easytabs",
+  "productName": "EasyTabs",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Einfacher Gitarren-Tab-Editor: Guitar-Pro-Dateien öffnen, Tabs schnell schreiben, Triolen ohne Umwege",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:e2e": "electron-vite build && node e2e/smoke.mjs"
+  },
+  "dependencies": {
+    "@coderline/alphatab": "^1.10.0",
+    "fflate": "^0.8.4"
+  },
+  "devDependencies": {
+    "@coderline/alphatab-vite": "^1.10.0",
+    "@types/node": "^22.20.8",
+    "@xmldom/xmldom": "^0.9.12",
+    "electron": "^45.8.3",
+    "electron-vite": "^6.0.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
