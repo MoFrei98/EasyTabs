@@ -17,6 +17,10 @@ npm start
 
 `npm start` baut die App und öffnet sie. Beim Entwickeln lädt `npm run dev` Änderungen an der Oberfläche automatisch neu.
 
+### Als Windows-Programm
+
+`npm run dist` packt alles in eine einzelne Datei, `dist/EasyTabs.exe`. Sie startet ohne Installation und ohne Node.js. Beim Start entpackt sie sich kurz, solange zeigt sie ein Startbild. Die Datei ist nicht signiert, deshalb kann Windows auf anderen Rechnern beim ersten Start warnen.
+
 ## Triolen schreiben
 
 ### Vorhandene Noten markieren
@@ -92,7 +96,6 @@ Bei künstlichen und natürlichen Obertönen fehlt eine Markierung, die Guitar P
 - Schlagzeug und andere Spuren ohne Saiten lassen sich nur ansehen und abspielen.
 - Spuren hinzufügen, Taktart nachträglich ändern sowie Kopieren und Einfügen geht noch nicht.
 - Beim Umstimmen einer Spur behalten die Noten ihre Bünde und klingen dadurch anders.
-- Es gibt noch kein Installationsprogramm.
 
 ## Entwicklung
 
@@ -101,6 +104,7 @@ Bei künstlichen und natürlichen Obertönen fehlt eine Markierung, die Guitar P
 | `npm run typecheck` | Typen prüfen |
 | `npm test` | Tests der Editor-Logik und der Dateizugriffe |
 | `npm run test:e2e` | Startet die gebaute App und schreibt, speichert, öffnet und spielt einen Tab |
+| `node e2e/smoke.mjs dist/win-unpacked/EasyTabs.exe` | Derselbe Test mit dem fertig gepackten Programm |
 
 ```
 src/main/              Fenster, Menü, Dateizugriff (Electron)

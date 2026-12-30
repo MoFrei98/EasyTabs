@@ -1,4 +1,5 @@
 // Startet die gebaute App, schreibt Triolen über die Tastatur, speichert und öffnet die Datei wieder.
+// Mit einem Pfad als Argument wird stattdessen das fertig gepackte Programm geprüft.
 import { _electron } from 'playwright-core';
 import electronPath from 'electron';
 import { strToU8, zipSync } from 'fflate';
@@ -24,7 +25,11 @@ async function settledBox(locator) {
     return box;
 }
 
-const app = await _electron.launch({ executablePath: electronPath, args: ['.', `--user-data-dir=${join(folder, 'profil')}`] });
+const packaged = process.argv[2];
+const app = await _electron.launch({
+    executablePath: packaged ? resolve(packaged) : electronPath,
+    args: [...(packaged ? [] : ['.']), `--user-data-dir=${join(folder, 'profil')}`]
+});
 const problems = [];
 try {
     const page = await app.firstWindow();
